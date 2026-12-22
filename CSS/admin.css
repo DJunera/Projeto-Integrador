@@ -88,3 +88,9 @@ td small { display: block; color: var(--suave); }
   #lista-produtos td, #aba-produtos th { padding: 10px 8px; }
   #lista-produtos input[type=number] { width: 88px; }
 }
+
+.form-pix { display: grid; gap: 14px; max-width: 460px; margin-bottom: 40px; justify-items: start; }
+.form-pix label { width: 100%; }
+#aba-ajustes h2 { font-size: 1.7rem; }
+#lista-fretes input { width: 104px; }
+@media (max-width: 640px) { #lista-fretes td, #aba-ajustes th { padding: 10px 6px; } #lista-fretes input { width: 78px; padding: 8px 6px; } }

@@ -9,6 +9,7 @@
   const moeda = new Intl.NumberFormat('pt-BR', { style: 'currency', currency: 'BRL' });
   window.fmt = {
     moeda: v => moeda.format(Number(v) || 0),
+    dias: n => Number(n) === 1 ? '1 dia útil' : `${n} dias úteis`,
     dataHora: v => new Date(v).toLocaleString('pt-BR', { dateStyle: 'short', timeStyle: 'short' }),
     // Todo texto vindo de cliente passa por aqui antes de virar HTML.
     esc: v => String(v ?? '').replace(/[&<>"']/g, c => (
@@ -32,6 +33,31 @@
     const h = [...b].map(x => x.toString(16).padStart(2, '0')).join('');
     return `${h.slice(0, 8)}-${h.slice(8, 12)}-${h.slice(12, 16)}-${h.slice(16, 20)}-${h.slice(20)}`;
   }
+
+  // ---------- frete ----------
+  // Mesmas regras de regiao_do_cep e criar_pedido em supabase/schema.sql; o banco dá a palavra final.
+  window.frete = {
+    regiao(cep) {
+      if (!/^\d{8}$/.test(cep)) return null;
+      const n = Number(cep.slice(0, 5)), em = (a, b) => n >= a && n <= b;
+      if (em(1000, 39999)) return 'Sudeste';
+      if (em(40000, 65999)) return 'Nordeste';
+      if (em(66000, 69999) || em(76800, 77999)) return 'Norte';
+      if (em(70000, 72799) || em(73000, 73699)) return 'DF';
+      if (em(72800, 76799) || em(78000, 79999)) return 'Centro-Oeste';
+      if (em(80000, 99999)) return 'Sul';
+      return null;
+    },
+    // itens: [{ produto_id, quantidade }]
+    opcoes(tabela, cep, itens) {
+      const grande = itens.reduce((s, i) => s + i.quantidade, 0) > 4 ||
+        itens.some(i => window.PRODUTOS.find(p => p.id === i.produto_id)?.volumoso);
+      return tabela.filter(f => f.regiao === window.frete.regiao(cep))
+        .map(f => ({ servico: f.servico, prazo: f.prazo, valor: grande ? f.preco_grande : f.preco_pequeno }))
+        .filter(f => f.valor !== null && f.valor !== undefined)
+        .map(f => ({ ...f, valor: Number(f.valor) })).sort((a, b) => a.valor - b.valor);
+    }
+  };
 
   // ---------- Supabase ----------
   const CHAVE_SESSAO = 'cds-sessao';
@@ -100,15 +126,27 @@
     async listarProdutos() {
       return chamar('/rest/v1/produtos?select=id,preco,disponivel');
     },
-    async criarPedido(p) {
-      return chamar('/rest/v1/rpc/criar_pedido', {
-        metodo: 'POST',
-        corpo: {
-          p_id: p.id, p_cliente: p.cliente, p_telefone: p.telefone, p_local: p.local,
-          p_pagamento: p.pagamento, p_observacao: p.observacao,
-          p_maior_idade: p.maiorIdade, p_itens: p.itens
-        }
+    async listarFretes() { return chamar('/rest/v1/fretes?select=*'); },
+    async criarPedido({ itens, ...pedido }) {
+      return chamar('/rest/v1/rpc/criar_pedido', { metodo: 'POST', corpo: { p_pedido: pedido, p_itens: itens } });
+    },
+    async consultarPedido(id) {
+      return chamar('/rest/v1/rpc/consultar_pedido', { metodo: 'POST', corpo: { p_id: id } });
+    },
+    async atualizarFrete(regiao, servico, mudancas) {
+      const linhas = await chamar(`/rest/v1/fretes?regiao=eq.${encodeURIComponent(regiao)}&servico=eq.${encodeURIComponent(servico)}`, {
+        metodo: 'PATCH', corpo: mudancas, autenticado: true, prefer: 'return=representation'
       });
+      if (!linhas.length) throw new Error('Frete não encontrado ou sem permissão.');
+    },
+    async lerPix() {
+      return (await chamar('/rest/v1/configuracoes?select=pix_chave,pix_nome,pix_cidade', { autenticado: true }))[0];
+    },
+    async salvarPix(pix) {
+      const linhas = await chamar('/rest/v1/configuracoes?id=eq.true', {
+        metodo: 'PATCH', corpo: pix, autenticado: true, prefer: 'return=representation'
+      });
+      if (!linhas.length) throw new Error('Sem permissão para alterar o Pix.');
     },
     async entrar(email, senha) {
       salvarSessao(await chamar('/auth/v1/token?grant_type=password', {
@@ -150,7 +188,7 @@
   };
 
   // ---------- demonstração (localStorage) ----------
-  const PEDIDOS = 'cds-demo-pedidos', AJUSTES = 'cds-demo-produtos';
+  const PEDIDOS = 'cds-demo-pedidos', AJUSTES = 'cds-demo-produtos', FRETES = 'cds-demo-fretes', PIX = 'cds-demo-pix';
 
   const demo = {
     async listarProdutos() {
@@ -169,16 +207,33 @@
           preco_unitario: precos[i.produto_id].preco
         };
       });
-      const agora = new Date().toISOString();
+      const escolhido = window.frete.opcoes(await demo.listarFretes(), p.cep, itens).find(f => f.servico === p.frete_servico);
+      if (!escolhido) throw new Error('Escolha uma opção de frete válida para o seu CEP.');
+      const { maior_idade, total_esperado, ...dados } = p;
       const pedido = {
-        id: p.id, numero: Math.max(0, ...pedidos.map(x => x.numero)) + 1, criado_em: agora,
-        cliente: p.cliente, telefone: p.telefone, local: p.local, pagamento: p.pagamento,
-        observacao: p.observacao, nota_interna: '', status: 'novo', itens,
-        total: itens.reduce((s, i) => s + centavos(i.preco_unitario) * i.quantidade, 0) / 100
+        ...dados, numero: Math.max(0, ...pedidos.map(x => x.numero)) + 1, criado_em: new Date().toISOString(),
+        nota_interna: '', rastreio: '', status: 'novo', itens,
+        frete_prazo: escolhido.prazo, frete_valor: escolhido.valor,
+        total: (itens.reduce((s, i) => s + centavos(i.preco_unitario) * i.quantidade, 0) + centavos(escolhido.valor)) / 100
       };
+      if (centavos(total_esperado) !== centavos(pedido.total)) {
+        throw new Error('Os preços foram atualizados. Recarregue a página e confira o novo total.');
+      }
       gravar(PEDIDOS, [pedido, ...pedidos]);
       return { numero: pedido.numero, total: pedido.total };
     },
+    async consultarPedido(id) {
+      const p = ler(PEDIDOS, []).find(x => x.id === id);
+      if (!p) return null;
+      const pix = ler(PIX, {});
+      return { ...p, pix: p.status === 'novo' && pix.pix_chave ? { chave: pix.pix_chave, nome: pix.pix_nome, cidade: pix.pix_cidade } : null };
+    },
+    async listarFretes() { return ler(FRETES, window.FRETES); },
+    async atualizarFrete(regiao, servico, mudancas) {
+      gravar(FRETES, ler(FRETES, window.FRETES).map(f => f.regiao === regiao && f.servico === servico ? { ...f, ...mudancas } : f));
+    },
+    async lerPix() { return ler(PIX, { pix_chave: '', pix_nome: '', pix_cidade: '' }); },
+    async salvarPix(pix) { gravar(PIX, pix); },
     async entrar() {}, async sair() {}, logado: () => true,
     async listarPedidos() { return ler(PEDIDOS, []).sort((a, b) => b.numero - a.numero); },
     async atualizarPedido(id, mudancas) {
@@ -193,7 +248,6 @@
     carregarExemplos() {
       const nomes = ['Cliente Exemplo A', 'Cliente Exemplo B', 'Cliente Exemplo C', 'Cliente Exemplo D', 'Cliente Exemplo E'];
       const status = ['entregue', 'entregue', 'enviado', 'confirmado', 'entregue', 'cancelado'];
-      const formas = ['Pix', 'Cartão', 'Dinheiro'];
       const atuais = ler(PEDIDOS, []).filter(p => !p.exemplo);
       let numero = Math.max(0, ...atuais.map(p => p.numero));
       const exemplos = Array.from({ length: 36 }, (_, i) => {
@@ -208,10 +262,11 @@
           }));
         return {
           id: novoId(), numero: ++numero, exemplo: true, criado_em: quando.toISOString(),
-          cliente: nomes[i % 5], telefone: '61900000000', local: 'Endereço de exemplo',
-          pagamento: formas[i % 3], observacao: '', nota_interna: '',
+          cliente: nomes[i % 5], telefone: '61900000000',
+          cep: '70040010', rua: 'Rua de exemplo', numero_casa: '1', complemento: '', bairro: 'Centro', cidade: 'Brasília', uf: 'DF',
+          frete_servico: 'PAC', frete_prazo: 5, frete_valor: 25.8, rastreio: '', observacao: '', nota_interna: '',
           status: i > 32 ? 'novo' : status[i % 6], itens,
-          total: itens.reduce((s, x) => s + centavos(x.preco_unitario) * x.quantidade, 0) / 100
+          total: (itens.reduce((s, x) => s + centavos(x.preco_unitario) * x.quantidade, 0) + 2580) / 100
         };
       });
       gravar(PEDIDOS, [...atuais, ...exemplos]);

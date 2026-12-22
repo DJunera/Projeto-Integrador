@@ -23,7 +23,7 @@ window.PRODUTOS = [
   },
   {
     id: 'mochila-tatica', nome: 'Mochila Tática', preco: 210.00,
-    categoria: 'equipamentos', pagina: 'Mochila-Tatica.html',
+    categoria: 'equipamentos', volumoso: true, pagina: 'Mochila-Tatica.html',
     imagens: ['mochila_tatica_militar_preto_ref_900d_b4101_2_bra_2425_1_7730809d052e7bd6d444bd2ae4abe139.webp'],
     descricao: 'Amplo espaço interno e alta resistência, ideal para operações, acampamentos e trilhas longas. O design modular permite adicionar acessórios e organizar os equipamentos com facilidade.'
   },
@@ -58,4 +58,20 @@ window.PRODUTOS = [
     imagens: ['push dagger 3.jpeg', 'push dagger 1.jpeg', 'push dagger 2.jpeg', 'push dagger 4.jpeg'],
     descricao: 'Pequeno, discreto e potente, o Push Dagger é ideal para defesa e uso tático. Sua empunhadura ergonômica garante precisão e firmeza em qualquer situação.'
   }
+];
+
+// Fretes usados na demonstração e se o banco não responder. Mesmos valores de supabase/schema.sql.
+window.FRETES = [
+  { regiao: 'DF', servico: 'PAC', preco_pequeno: 25.8, preco_grande: 29.7, prazo: 5 },
+  { regiao: 'DF', servico: 'SEDEX', preco_pequeno: 27.6, preco_grande: null, prazo: 1 },
+  { regiao: 'Centro-Oeste', servico: 'PAC', preco_pequeno: 29.8, preco_grande: 34.1, prazo: 5 },
+  { regiao: 'Centro-Oeste', servico: 'SEDEX', preco_pequeno: 34, preco_grande: null, prazo: 1 },
+  { regiao: 'Sudeste', servico: 'PAC', preco_pequeno: 34.1, preco_grande: 37.6, prazo: 5 },
+  { regiao: 'Sudeste', servico: 'SEDEX', preco_pequeno: 65, preco_grande: null, prazo: 1 },
+  { regiao: 'Sul', servico: 'PAC', preco_pequeno: 38, preco_grande: 41.8, prazo: 6 },
+  { regiao: 'Sul', servico: 'SEDEX', preco_pequeno: 83.6, preco_grande: null, prazo: 2 },
+  { regiao: 'Nordeste', servico: 'PAC', preco_pequeno: 45.5, preco_grande: 49.8, prazo: 6 },
+  { regiao: 'Nordeste', servico: 'SEDEX', preco_pequeno: null, preco_grande: null, prazo: 3 },
+  { regiao: 'Norte', servico: 'PAC', preco_pequeno: 45.5, preco_grande: 49.8, prazo: 17 },
+  { regiao: 'Norte', servico: 'SEDEX', preco_pequeno: 97.3, preco_grande: null, prazo: 2 }
 ];

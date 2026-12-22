@@ -252,14 +252,16 @@ Esta versão substitui a estrutura descrita acima (`componentes/`, `ComponentesJ
 | Arquivo | Função |
 |---|---|
 | `index.html`, `Produtos/*.html` | Loja e páginas de produto |
-| `admin.html` | Dashboard de compras |
+| `pedido.html` | Pagamento por Pix, status e rastreio (página do cliente) |
+| `admin.html` | Dashboard: pedidos, produtos, Pix e frete |
 | `JS/config.js` | Dados do Supabase e número do WhatsApp |
 | `JS/produtos.js` | Catálogo (nome, fotos, descrição) |
 | `JS/api.js` | Leitura e gravação de pedidos |
-| `JS/loja.js`, `JS/admin.js` | Funcionamento da loja e da dashboard |
+| `JS/loja.js`, `JS/pedido.js`, `JS/admin.js` | Funcionamento da loja, do pedido e da dashboard |
+| `JS/vendor/qrcode.js` | Gerador de QR Code (Kazuhiko Arase, licença MIT) |
 | `supabase/schema.sql` | Tabelas e regras de acesso do banco |
 
-Sem o Supabase, o site roda em **modo demonstração**: o cliente ainda consegue enviar o pedido pelo WhatsApp, mas a dashboard só mostra pedidos feitos no mesmo navegador.
+Sem o Supabase, o site roda em **modo demonstração**: os pedidos ficam só no navegador de quem comprou e **não chegam à loja**. Não publique nesse modo para clientes reais.
 
 ## Como ligar a dashboard aos pedidos reais
 
@@ -275,6 +277,17 @@ Sem o Supabase, o site roda em **modo demonstração**: o cliente ainda consegue
 5. Em **Authentication**, desative o cadastro de novos usuários (a loja não usa contas de cliente).
 6. Copie a **URL do projeto** e a **chave pública** (*publishable* ou *anon*) para `JS/config.js`.
    Nunca use a chave *secret* / *service_role*: esse arquivo é público.
-7. Publique o site e entre em `admin.html` com o usuário criado.
+7. Publique o site, entre em `admin.html` com o usuário criado e cadastre sua chave em **Pix e frete**.
 
 O preço cobrado sempre vem do banco. Depois de ligar o Supabase, altere preços na aba **Produtos** da dashboard.
+
+## Fluxo de uma venda
+
+1. O cliente informa o endereço, escolhe o frete e faz o pedido. O pedido aparece na dashboard como **Aguardando Pix**.
+2. Ele paga pelo QR Code ou copia e cola. Confira o valor no app do banco e mude para **Pago**.
+3. Use **Copiar endereço para a etiqueta**, poste o pacote, informe o rastreio e mude para **Enviado**.
+4. O cliente acompanha tudo em **Meus pedidos**. O WhatsApp fica só para ajuda.
+
+O site não confirma o Pix sozinho nem envia aviso de venda nova: abra a dashboard para ver os pedidos.
+
+Os fretes vieram do simulador dos Correios em 21/12/2026, saindo de Brasília, com uma cidade de referência por região. Revise os valores na aba **Pix e frete**.

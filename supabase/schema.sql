@@ -2,8 +2,9 @@
 -- Cole tudo no SQL Editor do Supabase e clique em Run. Pode ser executado de novo sem apagar pedidos.
 --
 -- Regras de acesso:
---   visitante  -> lê produtos e cria pedido pela função criar_pedido (o preço vem do banco)
---   admin      -> lê pedidos, muda status/nota, muda preço/disponibilidade
+--   visitante  -> lê produtos e fretes, cria pedido (criar_pedido) e acompanha o próprio
+--                 pedido (consultar_pedido) usando o código secreto do link
+--   admin      -> lê pedidos, muda status/rastreio/nota, preços, fretes e a chave Pix
 --   conta comum-> igual a visitante
 
 create table if not exists public.administradores (
@@ -16,8 +17,28 @@ create table if not exists public.produtos (
   preco       numeric(10,2) not null check (preco > 0),
   disponivel  boolean not null default true,
   restrito    boolean not null default false,       -- exige 18 anos
+  volumoso    boolean not null default false,       -- usa o frete de pacote grande
   variacoes   text[] not null default '{}'
 );
+
+-- Preço por região e tamanho. Preço vazio = opção não oferecida.
+create table if not exists public.fretes (
+  regiao         text not null check (regiao in ('DF', 'Centro-Oeste', 'Sudeste', 'Sul', 'Nordeste', 'Norte')),
+  servico        text not null check (servico in ('PAC', 'SEDEX')),
+  preco_pequeno  numeric(10,2) check (preco_pequeno >= 0),
+  preco_grande   numeric(10,2) check (preco_grande >= 0),
+  prazo          integer not null check (prazo between 1 and 60),  -- dias úteis
+  primary key (regiao, servico)
+);
+
+-- Uma linha só. O cliente recebe a chave Pix apenas junto com o pedido dele.
+create table if not exists public.configuracoes (
+  id          boolean primary key default true check (id),
+  pix_chave   text not null default '' check (char_length(pix_chave) <= 77),
+  pix_nome    text not null default '' check (char_length(pix_nome) <= 25),
+  pix_cidade  text not null default '' check (char_length(pix_cidade) <= 15)
+);
+insert into public.configuracoes default values on conflict do nothing;
 
 create table if not exists public.pedidos (
   id            uuid primary key,
@@ -25,8 +46,17 @@ create table if not exists public.pedidos (
   criado_em     timestamptz not null default now(),
   cliente       text not null check (char_length(cliente) between 2 and 80),
   telefone      text not null check (telefone ~ '^[0-9]{10,13}$'),
-  local         text not null check (char_length(local) between 2 and 160),
-  pagamento     text not null check (pagamento in ('Pix', 'Cartão', 'Dinheiro')),
+  cep           text not null check (cep ~ '^[0-9]{8}$'),
+  rua           text not null check (char_length(rua) between 2 and 120),
+  numero_casa   text not null check (char_length(numero_casa) between 1 and 20),
+  complemento   text not null default '' check (char_length(complemento) <= 80),
+  bairro        text not null check (char_length(bairro) between 2 and 80),
+  cidade        text not null check (char_length(cidade) between 2 and 80),
+  uf            text not null check (uf ~ '^[A-Z]{2}$'),
+  frete_servico text not null,
+  frete_prazo   integer not null,
+  frete_valor   numeric(10,2) not null,
+  rastreio      text not null default '' check (rastreio ~ '^[A-Za-z0-9-]{0,40}$'),
   observacao    text not null default '' check (char_length(observacao) <= 500),
   nota_interna  text not null default '' check (char_length(nota_interna) <= 1000),
   status        text not null default 'novo'
@@ -53,20 +83,39 @@ as $$
   select exists (select 1 from public.administradores where user_id = (select auth.uid()));
 $$;
 
--- Única porta de entrada para pedidos. Nunca confia em preço enviado pelo navegador.
-create or replace function public.criar_pedido(
-  p_id uuid, p_cliente text, p_telefone text, p_local text, p_pagamento text,
-  p_observacao text, p_maior_idade boolean, p_itens jsonb
-) returns jsonb
+-- Região pelo CEP (não pelo estado digitado, que o cliente poderia trocar para pagar menos).
+create or replace function public.regiao_do_cep(p_cep text) returns text
+language sql immutable set search_path = ''
+as $$
+  select case
+    when p_cep !~ '^[0-9]{8}$' then null
+    when n between 1000 and 39999 then 'Sudeste'
+    when n between 40000 and 65999 then 'Nordeste'
+    when n between 66000 and 69999 or n between 76800 and 77999 then 'Norte'
+    when n between 70000 and 72799 or n between 73000 and 73699 then 'DF'
+    when n between 72800 and 76799 or n between 78000 and 79999 then 'Centro-Oeste'
+    when n between 80000 and 99999 then 'Sul'
+  end
+  from (select case when p_cep ~ '^[0-9]{8}$' then left(p_cep, 5)::integer end as n) x;
+$$;
+
+-- Única porta de entrada para pedidos. Preço e frete vêm sempre do banco, nunca do navegador.
+create or replace function public.criar_pedido(p_pedido jsonb, p_itens jsonb) returns jsonb
 language plpgsql security definer set search_path = ''
 as $$
 declare
+  v_id     uuid := (p_pedido ->> 'id')::uuid;
+  v_tel    text := coalesce(p_pedido ->> 'telefone', '');
   v_numero bigint;
   v_total  numeric(10,2) := 0;
   v_item   jsonb;
   v_prod   public.produtos;
   v_qtd    integer;
   v_var    text;
+  v_unid   integer := 0;
+  v_grande boolean := false;
+  v_frete  public.fretes;
+  v_valor  numeric(10,2);
 begin
   if p_itens is null or jsonb_typeof(p_itens) <> 'array'
      or jsonb_array_length(p_itens) not between 1 and 30 then
@@ -74,27 +123,37 @@ begin
   end if;
 
   -- Reenvio do mesmo pedido (clique duplo, internet instável): devolve o que já existe.
-  select numero, total into v_numero, v_total from public.pedidos where id = p_id;
+  select numero, total into v_numero, v_total from public.pedidos where id = v_id;
   if found then
     return jsonb_build_object('numero', v_numero, 'total', v_total);
   end if;
+  v_total := 0;
 
   if (select count(*) from public.pedidos
-      where telefone = p_telefone and criado_em > now() - interval '1 hour') >= 5 then
-    raise exception 'Muitos pedidos seguidos com este telefone. Fale conosco pelo WhatsApp.';
+      where telefone = v_tel and criado_em > now() - interval '1 hour') >= 5 then
+    raise exception 'Muitos pedidos seguidos com este telefone. Peça ajuda pelo WhatsApp.';
   end if;
 
-  insert into public.pedidos (id, cliente, telefone, local, pagamento, observacao)
-  values (p_id, trim(p_cliente), p_telefone, trim(p_local), p_pagamento, coalesce(trim(p_observacao), ''))
+  select * into v_frete from public.fretes
+   where regiao = public.regiao_do_cep(p_pedido ->> 'cep') and servico = p_pedido ->> 'frete_servico';
+  if not found then
+    raise exception 'Escolha uma opção de frete válida para o seu CEP.';
+  end if;
+
+  insert into public.pedidos (id, cliente, telefone, cep, rua, numero_casa, complemento, bairro, cidade, uf,
+                              observacao, frete_servico, frete_prazo, frete_valor)
+  values (v_id, trim(p_pedido ->> 'cliente'), v_tel, p_pedido ->> 'cep', trim(p_pedido ->> 'rua'),
+          trim(p_pedido ->> 'numero_casa'), coalesce(trim(p_pedido ->> 'complemento'), ''),
+          trim(p_pedido ->> 'bairro'), trim(p_pedido ->> 'cidade'), upper(trim(p_pedido ->> 'uf')),
+          coalesce(trim(p_pedido ->> 'observacao'), ''), v_frete.servico, v_frete.prazo, 0)
   returning numero into v_numero;
 
-  v_total := 0;
   for v_item in select value from jsonb_array_elements(p_itens) loop
     select * into v_prod from public.produtos where id = v_item ->> 'produto_id';
     if not found or not v_prod.disponivel then
       raise exception 'Um dos produtos está esgotado.';
     end if;
-    if v_prod.restrito and p_maior_idade is not true then
+    if v_prod.restrito and (p_pedido ->> 'maior_idade')::boolean is not true then
       raise exception 'Este pedido exige ser maior de 18 anos.';
     end if;
 
@@ -110,34 +169,83 @@ begin
     end if;
 
     insert into public.pedido_itens (pedido_id, produto_id, nome, variacao, preco_unitario, quantidade)
-    values (p_id, v_prod.id, v_prod.nome, v_var, v_prod.preco, v_qtd);
+    values (v_id, v_prod.id, v_prod.nome, v_var, v_prod.preco, v_qtd);
     v_total := v_total + v_prod.preco * v_qtd;
+    v_unid := v_unid + v_qtd;
+    v_grande := v_grande or v_prod.volumoso;
   end loop;
 
-  update public.pedidos set total = v_total where id = p_id;
+  -- Mesma regra de JS/api.js: pacote grande com item volumoso ou mais de 4 unidades.
+  v_valor := case when v_grande or v_unid > 4 then v_frete.preco_grande else v_frete.preco_pequeno end;
+  if v_valor is null then
+    raise exception 'Escolha uma opção de frete válida para o seu CEP.';
+  end if;
+  v_total := v_total + v_valor;
+
+  -- O cliente nunca paga um valor diferente do que viu na tela.
+  if v_total is distinct from (p_pedido ->> 'total_esperado')::numeric then
+    raise exception 'Os preços foram atualizados. Recarregue a página e confira o novo total.';
+  end if;
+
+  update public.pedidos set total = v_total, frete_valor = v_valor where id = v_id;
   return jsonb_build_object('numero', v_numero, 'total', v_total);
 end;
+$$;
+
+-- Acompanhamento: só quem tem o código do link vê o pedido, e sem telefone nem endereço completo.
+create or replace function public.consultar_pedido(p_id uuid) returns jsonb
+language sql stable security definer set search_path = ''
+as $$
+  select jsonb_build_object(
+    'numero', p.numero, 'criado_em', p.criado_em, 'status', p.status, 'total', p.total,
+    'frete_servico', p.frete_servico, 'frete_prazo', p.frete_prazo, 'frete_valor', p.frete_valor,
+    'rastreio', p.rastreio, 'cidade', p.cidade, 'uf', p.uf,
+    'itens', (select jsonb_agg(jsonb_build_object('nome', i.nome, 'variacao', i.variacao,
+                'preco_unitario', i.preco_unitario, 'quantidade', i.quantidade) order by i.id)
+              from public.pedido_itens i where i.pedido_id = p.id),
+    'pix', case when p.status = 'novo' and c.pix_chave <> '' then
+             jsonb_build_object('chave', c.pix_chave, 'nome', c.pix_nome, 'cidade', c.pix_cidade) end)
+  from public.pedidos p cross join public.configuracoes c
+  where p.id = p_id;
 $$;
 
 -- Permissões
 alter table public.administradores enable row level security;
 alter table public.produtos        enable row level security;
 alter table public.pedidos         enable row level security;
+alter table public.fretes          enable row level security;
+alter table public.configuracoes   enable row level security;
 alter table public.pedido_itens    enable row level security;
 
-revoke all on public.administradores, public.produtos, public.pedidos, public.pedido_itens
+revoke all on public.administradores, public.produtos, public.pedidos, public.pedido_itens,
+  public.fretes, public.configuracoes
   from anon, authenticated;
-grant select on public.produtos to anon, authenticated;
+grant select on public.produtos, public.fretes to anon, authenticated;
 grant update (preco, disponivel) on public.produtos to authenticated;
-grant select on public.pedidos, public.pedido_itens to authenticated;
-grant update (status, nota_interna) on public.pedidos to authenticated;
+grant update (preco_pequeno, preco_grande, prazo) on public.fretes to authenticated;
+grant select on public.pedidos, public.pedido_itens, public.configuracoes to authenticated;
+grant update (status, nota_interna, rastreio) on public.pedidos to authenticated;
+grant update (pix_chave, pix_nome, pix_cidade) on public.configuracoes to authenticated;
 
 revoke all on function public.is_admin() from public, anon;
 grant execute on function public.is_admin() to authenticated;
-revoke all on function public.criar_pedido(uuid, text, text, text, text, text, boolean, jsonb) from public;
-grant execute on function public.criar_pedido(uuid, text, text, text, text, text, boolean, jsonb)
-  to anon, authenticated;
+revoke all on function public.criar_pedido(jsonb, jsonb) from public;
+grant execute on function public.criar_pedido(jsonb, jsonb) to anon, authenticated;
+revoke all on function public.consultar_pedido(uuid) from public;
+grant execute on function public.consultar_pedido(uuid) to anon, authenticated;
 
+drop policy if exists "todos leem fretes" on public.fretes;
+create policy "todos leem fretes" on public.fretes
+  for select to anon, authenticated using (true);
+drop policy if exists "admin edita fretes" on public.fretes;
+create policy "admin edita fretes" on public.fretes
+  for update to authenticated using ((select public.is_admin())) with check ((select public.is_admin()));
+drop policy if exists "admin le configuracoes" on public.configuracoes;
+create policy "admin le configuracoes" on public.configuracoes
+  for select to authenticated using ((select public.is_admin()));
+drop policy if exists "admin edita configuracoes" on public.configuracoes;
+create policy "admin edita configuracoes" on public.configuracoes
+  for update to authenticated using ((select public.is_admin())) with check ((select public.is_admin()));
 drop policy if exists "todos leem produtos" on public.produtos;
 create policy "todos leem produtos" on public.produtos
   for select to anon, authenticated using (true);
@@ -155,16 +263,34 @@ create policy "admin le itens" on public.pedido_itens
   for select to authenticated using ((select public.is_admin()));
 
 -- Produtos iniciais (não sobrescreve preços já alterados na dashboard)
-insert into public.produtos (id, nome, preco, restrito, variacoes) values
-  ('canivete-tatico',   'Canivete Tático',                 69.99, true,  '{}'),
-  ('faca-xingu',        'Faca Xingu',                      65.90, true,  '{}'),
-  ('mochila-tatica',    'Mochila Tática',                 210.00, false, '{}'),
-  ('pulseira-paracord', 'Pulseira Paracord',               35.00, false, '{}'),
-  ('oculos-tatico',     'Óculos Tático',                   55.90, false, '{}'),
-  ('bone-tatico',       'Boné Tático',                     45.00, false, '{Camuflado,Caqui,Preto}'),
-  ('kit-aph',           'Kit de APH Tático e Torniquete', 199.90, false, '{}'),
-  ('push-dagger',       'Push Dagger',                     35.00, true,  '{}')
+insert into public.produtos (id, nome, preco, restrito, volumoso, variacoes) values
+  ('canivete-tatico',   'Canivete Tático',                 69.99, true,  false, '{}'),
+  ('faca-xingu',        'Faca Xingu',                      65.90, true,  false, '{}'),
+  ('mochila-tatica',    'Mochila Tática',                 210.00, false, true,  '{}'),
+  ('pulseira-paracord', 'Pulseira Paracord',               35.00, false, false, '{}'),
+  ('oculos-tatico',     'Óculos Tático',                   55.90, false, false, '{}'),
+  ('bone-tatico',       'Boné Tático',                     45.00, false, false, '{Camuflado,Caqui,Preto}'),
+  ('kit-aph',           'Kit de APH Tático e Torniquete', 199.90, false, false, '{}'),
+  ('push-dagger',       'Push Dagger',                     35.00, true,  false, '{}')
 on conflict (id) do nothing;
+
+-- Fretes iniciais: simulador dos Correios em 21/12/2026, à vista, saindo de Brasília.
+-- Pequeno = 1 kg, 20x15x10 cm. Grande = 2 kg, 45x30x20 cm. Uma capital de referência por região.
+-- ESTIMADOS (não cotados): pacote grande PAC de Centro-Oeste e Nordeste. null = não cotado, opção desligada.
+insert into public.fretes (regiao, servico, preco_pequeno, preco_grande, prazo) values
+  ('DF', 'PAC', 25.80, 29.70, 5),
+  ('DF', 'SEDEX', 27.60, null, 1),
+  ('Centro-Oeste', 'PAC', 29.80, 34.10, 5),
+  ('Centro-Oeste', 'SEDEX', 34.00, null, 1),
+  ('Sudeste', 'PAC', 34.10, 37.60, 5),
+  ('Sudeste', 'SEDEX', 65.00, null, 1),
+  ('Sul', 'PAC', 38.00, 41.80, 6),
+  ('Sul', 'SEDEX', 83.60, null, 2),
+  ('Nordeste', 'PAC', 45.50, 49.80, 6),
+  ('Nordeste', 'SEDEX', null, null, 3),
+  ('Norte', 'PAC', 45.50, 49.80, 17),
+  ('Norte', 'SEDEX', 97.30, null, 2)
+on conflict (regiao, servico) do nothing;
 
 -- ÚLTIMO PASSO, separado: depois de criar seu usuário em Authentication > Users,
 -- rode a linha abaixo trocando o e-mail:

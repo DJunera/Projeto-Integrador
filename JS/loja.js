@@ -18,6 +18,7 @@
         <a href="${raiz}index.html#produtos">Produtos</a>
         <a href="${raiz}index.html#sobre">Sobre</a>
         <a href="${raiz}index.html#contato">Contato</a>
+        <a href="${raiz}pedido.html">Meus pedidos</a>
       </nav>
       <button class="botao-topo" type="button" id="abrir-carrinho">Carrinho (<span id="contador">0</span>)</button>
     </div></header>`;
@@ -136,9 +137,10 @@
     });
   };
   let itens = carregar();
-  let etapa = 'itens';       // itens | dados | pronto
+  let etapa = 'itens';       // itens | dados
+  let fretes = window.FRETES;
+  let endereco = null;       // último CEP preenchido automaticamente
   let idPedido = null;       // o mesmo id é reenviado se a internet falhar, para não duplicar
-  let recibo = null;
 
   const modal = document.createElement('dialog');
   modal.className = 'carrinho';
@@ -171,12 +173,7 @@
 
   function desenharCarrinho() {
     let html;
-    if (etapa === 'pronto') {
-      html = `${topoCarrinho('Pedido registrado')}
-        <p>${window.api.online ? `Seu pedido é o <strong>nº ${recibo.numero}</strong>, no valor de` : 'Valor do pedido:'} <strong>${moeda(recibo.total)}</strong>${window.api.online ? '' : '.'}${window.api.online ? ', sem frete.' : ' Frete não incluso.'}</p>
-        <p>Falta só um passo: envie a mensagem no WhatsApp para combinarmos o frete e o pagamento.</p>
-        <a class="botao" target="_blank" rel="noopener" href="${recibo.link}">Enviar no WhatsApp</a>`;
-    } else if (!itens.length) {
+    if (!itens.length) {
       html = `${topoCarrinho('Carrinho')}<p>Seu carrinho está vazio.</p>
         <a class="botao" href="${raiz}index.html#produtos" data-fechar>Ver produtos</a>`;
     } else if (etapa === 'itens') {
@@ -192,8 +189,8 @@
                 <button type="button" data-mais="${n}" aria-label="Aumentar" ${i.qtd >= MAXIMO ? 'disabled' : ''}>+</button></span></div>
             <div><strong>${moeda(p.preco * i.qtd)}</strong><button class="link" type="button" data-remover="${n}" aria-label="Remover ${esc(nomeItem(i))}">Remover</button></div></li>`;
         }).join('')}</ul>
-        <p class="total"><span>Total</span><span>${moeda(somar())}</span></p>
-        <p class="nota">O frete é combinado pelo WhatsApp.</p>
+        <p class="total"><span>Produtos</span><span>${moeda(somar())}</span></p>
+        <p class="nota">O frete é calculado na próxima etapa, pelo seu CEP.</p>
         ${esgotado ? '<p class="erro">Remova os produtos esgotados para continuar.</p>' : ''}
         <button class="botao" type="button" data-continuar ${esgotado ? 'disabled' : ''}>Continuar</button>`;
     } else {
@@ -202,12 +199,23 @@
         <form id="form-pedido">
           <label>Nome<input name="cliente" autocomplete="name" required minlength="2" maxlength="80"></label>
           <label>WhatsApp com DDD<input name="telefone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(61) 99999-9999" required maxlength="20"></label>
-          <label>Bairro e cidade para entrega<input name="local" required minlength="2" maxlength="160"></label>
-          <label>Forma de pagamento<select name="pagamento"><option>Pix</option><option>Cartão</option><option>Dinheiro</option></select></label>
+          <label>CEP<input name="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" required maxlength="9"></label>
+          <p class="nota" id="aviso-cep" role="status" hidden></p>
+          <label>Rua<input name="rua" autocomplete="address-line1" required minlength="2" maxlength="120"></label>
+          <div class="dupla">
+            <label>Número<input name="numero_casa" required maxlength="20" placeholder="Ex.: 12 ou s/n"></label>
+            <label>Complemento<input name="complemento" autocomplete="address-line2" maxlength="80"></label>
+          </div>
+          <label>Bairro<input name="bairro" required minlength="2" maxlength="80"></label>
+          <div class="dupla cidade">
+            <label>Cidade<input name="cidade" autocomplete="address-level2" required minlength="2" maxlength="80"></label>
+            <label>UF<input name="uf" autocomplete="address-level1" required pattern="[A-Za-z]{2}" title="Sigla do estado, como DF" maxlength="2"></label>
+          </div>
+          <fieldset><legend>Frete</legend><div id="fretes"><p class="nota">Digite o CEP para ver as opções.</p></div></fieldset>
           <label>Observação (opcional)<textarea name="observacao" rows="2" maxlength="500"></textarea></label>
           ${restrito ? '<label class="marcar"><input type="checkbox" name="maior" required><span>Tenho 18 anos ou mais (o carrinho contém lâminas).</span></label>' : ''}
-          <p class="total"><span>Total</span><span>${moeda(somar())}</span></p>
-          <p class="nota">Usamos seus dados apenas para atender este pedido.</p>
+          <p class="total"><span>Total</span><span id="total-final">${moeda(somar())}</span></p>
+          <p class="nota">Pagamento por Pix, na próxima tela. Usamos seus dados apenas para atender este pedido.</p>
           <p class="erro" role="alert" hidden></p>
           <button class="botao" type="submit">Fazer pedido</button>
           <button class="link" type="button" data-voltar>Voltar ao carrinho</button>
@@ -250,47 +258,75 @@
     (foco && modal.querySelector(`[data-${foco}="${d[foco]}"]:not(:disabled)`) || modal.querySelector('input, .botao, button'))?.focus();
   });
 
-  function mensagem(dados, numero, total) {
-    return [
-      `Olá! Quero confirmar meu pedido${numero ? ` nº ${numero}` : ''} no Clube da Sobrevivência:`, '',
-      ...itens.map(i => `${i.qtd}x ${nomeItem(i)}`), '',
-      `Total: ${moeda(total)} (sem frete)`,
-      `Nome: ${dados.cliente}`, `Entrega: ${dados.local}`, `Pagamento: ${dados.pagamento}`,
-      ...(dados.observacao ? [`Observação: ${dados.observacao}`] : [])
-    ].join('\n');
+  const itensPedido = () => itens.map(i => ({ produto_id: i.id, variacao: i.variacao, quantidade: i.qtd }));
+
+  function mostrarFretes(form) {
+    const cep = form.cep.value.replace(/\D/g, ''), alvo = form.querySelector('#fretes');
+    const antes = form.querySelector('[name=frete]:checked')?.value;
+    const opcoes = window.frete.opcoes(fretes, cep, itensPedido());
+    alvo.innerHTML = opcoes.map((f, i) => `<label class="opcao-frete"><input type="radio" name="frete" value="${esc(f.servico)}" data-valor="${f.valor}" required
+        ${(antes ? antes === f.servico : i === 0) ? 'checked' : ''}><span>${esc(f.servico)}<small>até ${window.fmt.dias(f.prazo)} após a postagem</small></span><strong>${moeda(f.valor)}</strong></label>`).join('') ||
+      `<p class="nota">${cep.length < 8 ? 'Digite o CEP para ver as opções.' : 'Não encontramos frete para este CEP. Confira o número ou peça ajuda pelo WhatsApp.'}</p>`;
+    mostrarTotal(form);
   }
+  function totalFinal(form) {
+    const valor = Number(form.querySelector('[name=frete]:checked')?.dataset.valor || 0);
+    return (Math.round(somar() * 100) + Math.round(valor * 100)) / 100;
+  }
+  function mostrarTotal(form) { form.querySelector('#total-final').textContent = moeda(totalFinal(form)); }
+
+  async function buscarCep(form) {
+    const cep = form.cep.value.replace(/\D/g, ''), aviso = form.querySelector('#aviso-cep');
+    if (cep.length !== 8 || cep === endereco) return;
+    endereco = cep;
+    aviso.hidden = false; aviso.textContent = 'Buscando endereço...';
+    try {
+      const r = await fetch(`https://viacep.com.br/ws/${cep}/json/`, { signal: AbortSignal.timeout?.(6000) });
+      const d = await r.json();
+      if (endereco !== cep) return; // o cliente já digitou outro CEP
+      if (d.erro) { aviso.textContent = 'CEP não encontrado. Confira o número ou preencha o endereço.'; return; }
+      form.rua.value = d.logradouro || ''; form.bairro.value = d.bairro || '';
+      form.cidade.value = d.localidade || ''; form.uf.value = d.uf || '';
+      aviso.hidden = true;
+      if (document.activeElement === form.cep) (d.logradouro ? form.numero_casa : form.rua).focus();
+    } catch { if (endereco === cep) aviso.textContent = 'Não foi possível buscar o CEP. Preencha o endereço abaixo.'; }
+  }
+
+  modal.addEventListener('input', e => {
+    const form = e.target.form;
+    if (!form) return;
+    idPedido = null; // dados mudaram: é outro pedido
+    if (e.target.name === 'cep') { mostrarFretes(form); buscarCep(form); }
+    if (e.target.name === 'frete') mostrarTotal(form);
+  });
 
   modal.addEventListener('submit', async e => {
     e.preventDefault();
     const form = e.target, erro = form.querySelector('.erro'), botao = form.querySelector('[type=submit]');
-    const f = Object.fromEntries(new FormData(form));
-    const dados = {
-      cliente: f.cliente.trim(), telefone: f.telefone.replace(/\D/g, ''), local: f.local.trim(),
-      pagamento: f.pagamento, observacao: f.observacao.trim(), maiorIdade: f.maior === 'on'
-    };
+    const f = Object.fromEntries([...new FormData(form)].map(([k, v]) => [k, v.trim()]));
     const falhar = texto => { erro.textContent = texto; erro.hidden = false; };
     erro.hidden = true;
-    if (dados.cliente.length < 2 || dados.local.length < 2) return falhar('Preencha seu nome e o local de entrega.');
-    if (!/^(\d{10,11}|55\d{10,11})$/.test(dados.telefone)) return falhar('Confira o WhatsApp: use DDD e número, como (61) 99999-9999.');
+    const telefone = f.telefone.replace(/\D/g, ''), cep = f.cep.replace(/\D/g, '');
+    if (['cliente', 'rua', 'bairro', 'cidade'].some(k => f[k].length < 2) || !f.numero_casa) return falhar('Preencha seu nome e o endereço completo.');
+    if (!/^(\d{10,11}|55\d{10,11})$/.test(telefone)) return falhar('Confira o WhatsApp: use DDD e número, como (61) 99999-9999.');
+    if (!f.frete) return falhar('Confira o CEP para escolher o frete.');
 
     botao.disabled = true; botao.textContent = 'Enviando...';
-    idPedido ??= window.api.novoId();
+    const id = idPedido ??= window.api.novoId();
     try {
-      const r = await window.api.criarPedido({
-        id: idPedido, ...dados,
-        itens: itens.map(i => ({ produto_id: i.id, variacao: i.variacao, quantidade: i.qtd }))
+      await window.api.criarPedido({
+        id, cliente: f.cliente, telefone, cep, rua: f.rua, numero_casa: f.numero_casa, complemento: f.complemento,
+        bairro: f.bairro, cidade: f.cidade, uf: f.uf.toUpperCase(), observacao: f.observacao,
+        maior_idade: f.maior === 'on', frete_servico: f.frete, total_esperado: totalFinal(form), itens: itensPedido()
       });
-      recibo = { ...r, link: whatsapp(mensagem(dados, window.api.online ? r.numero : null, r.total)) };
+      armazenamento.gravar('cds-meus-pedidos', [id, ...armazenamento.ler('cds-meus-pedidos', [])].slice(0, 30));
       itens = []; atualizar();
-      etapa = 'pronto';
-      desenharCarrinho();
-      modal.querySelector('.botao').focus();
+      location.href = `${raiz}pedido.html#${id}`;
     } catch (falha) {
-      falhar(`${falha.message} `);
-      // Não perde a venda se o banco estiver fora do ar.
+      falhar(falha.message + ' ');
       const a = document.createElement('a');
-      a.href = whatsapp(mensagem(dados, null, somar())); a.target = '_blank'; a.rel = 'noopener';
-      a.textContent = 'Se preferir, envie o pedido direto pelo WhatsApp.';
+      a.href = whatsapp('Olá! Preciso de ajuda para finalizar um pedido no site.'); a.target = '_blank'; a.rel = 'noopener';
+      a.textContent = 'Pedir ajuda no WhatsApp';
       erro.append(a);
       botao.disabled = false; botao.textContent = 'Fazer pedido';
     }
@@ -300,6 +336,8 @@
   desenharVitrine();
   desenharProduto();
   $('#contador').textContent = contar();
+  window.api.listarFretes().then(lista => { fretes = lista; })
+    .catch(e => console.warn('Usando fretes do catálogo local:', e.message));
   window.api.listarProdutos().then(lista => {
     for (const r of lista) {
       const p = porId(r.id);

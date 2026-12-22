@@ -2,8 +2,8 @@
 (function () {
   const { esc, moeda, dataHora, busca: normalizar } = window.fmt;
   const $ = s => document.querySelector(s);
-  const STATUS = { novo: 'Novo', confirmado: 'Confirmado', enviado: 'Enviado', entregue: 'Entregue', cancelado: 'Cancelado' };
-  const VENDIDO = ['confirmado', 'enviado', 'entregue']; // só conta como venda depois de confirmado
+  const STATUS = { novo: 'Aguardando Pix', confirmado: 'Pago', enviado: 'Enviado', entregue: 'Entregue', cancelado: 'Cancelado' };
+  const VENDIDO = ['confirmado', 'enviado', 'entregue']; // só conta como venda depois de pago
   const POR_PAGINA = 50;
 
   let pedidos = [], limite = POR_PAGINA, maiorNumero = null, aberto = null;
@@ -71,7 +71,7 @@
     const termo = normalizar($('#busca').value.trim()), status = $('#filtro-status').value;
     const digitos = /^[\d\s()+-]+$/.test(termo) ? termo.replace(/\D/g, '') : '';
     return doPeriodo().filter(p => (!status || p.status === status) && (!termo ||
-      normalizar([p.cliente, p.local, `#${p.numero}`, p.numero, ...p.itens.map(i => i.nome)].join(' ')).includes(termo) ||
+      normalizar([p.cliente, p.bairro, p.cidade, p.uf, p.rastreio, `#${p.numero}`, p.numero, ...p.itens.map(i => i.nome)].join(' ')).includes(termo) ||
       (digitos && p.telefone.includes(digitos))));
   }
   const soma = lista => lista.reduce((s, p) => s + Math.round(p.total * 100), 0) / 100;
@@ -86,9 +86,9 @@
     const novos = lista.filter(p => p.status === 'novo');
     const cancelados = lista.filter(p => p.status === 'cancelado').length;
     $('#indicadores').innerHTML = [
-      ['Vendas confirmadas', moeda(soma(vendidos)), plural(vendidos.length, 'pedido', 'pedidos')],
-      ['Aguardando confirmação', moeda(soma(novos)), plural(novos.length, 'pedido novo', 'pedidos novos')],
-      ['Valor médio por venda', vendidos.length ? moeda(soma(vendidos) / vendidos.length) : '–', 'sem frete'],
+      ['Vendas pagas', moeda(soma(vendidos)), plural(vendidos.length, 'pedido', 'pedidos')],
+      ['Aguardando Pix', moeda(soma(novos)), plural(novos.length, 'pedido', 'pedidos')],
+      ['Valor médio por venda', vendidos.length ? moeda(soma(vendidos) / vendidos.length) : '–', 'com frete'],
       ['Pedidos recebidos', lista.length, plural(cancelados, 'cancelado', 'cancelados')]
     ].map(([n, v, x]) => `<div><dt>${n}</dt><dd class="valor">${v}</dd><dd class="extra">${x}</dd></div>`).join('');
     desenharVendas(vendidos);
@@ -126,9 +126,9 @@
 
   function desenharVendas(vendidos) {
     const { faixas, unidade } = faixasDeTempo(vendidos);
-    $('#titulo-vendas').textContent = `Vendas confirmadas por ${unidade} (R$)`;
+    $('#titulo-vendas').textContent = `Vendas pagas por ${unidade} (R$)`;
     if (!vendidos.length) {
-      $('#grafico-vendas').innerHTML = '<p class="nota">Nenhuma venda confirmada neste período. Ao mudar um pedido para "Confirmado", ele entra aqui.</p>';
+      $('#grafico-vendas').innerHTML = '<p class="nota">Nenhuma venda paga neste período. Ao mudar um pedido para "Pago", ele entra aqui.</p>';
       return;
     }
     for (const f of faixas) {
@@ -143,7 +143,7 @@
     const largura = (L - esq) / faixas.length, barra = Math.min(24, Math.max(2, largura - 2));
     const y = v => topo + (A - topo - pe) * (1 - v / teto);
     const cada = Math.ceil(faixas.length / 8);
-    $('#grafico-vendas').innerHTML = `<svg viewBox="0 0 ${L} ${A}" role="group" aria-label="Gráfico de vendas confirmadas por ${unidade}">
+    $('#grafico-vendas').innerHTML = `<svg viewBox="0 0 ${L} ${A}" role="group" aria-label="Gráfico de vendas pagas por ${unidade}">
       ${[0, passo, teto].map(v => `<line x1="${esq}" x2="${L}" y1="${y(v)}" y2="${y(v)}" stroke="#eadfc2"/>
         <text x="${esq - 8}" y="${y(v) + 4}" text-anchor="end">${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</text>`).join('')}
       ${faixas.map((f, i) => {
@@ -180,7 +180,7 @@
     const lista = [...contagem.values()].sort((a, b) => b.qtd - a.qtd).slice(0, 6);
     $('#grafico-produtos').innerHTML = lista.map(x => `<div class="linha-produto">
       <span>${esc(x.nome)}</span><b>${x.qtd}</b><i style="width:${x.qtd / lista[0].qtd * 100}%"></i></div>`).join('') ||
-      '<p class="nota">Nenhuma venda confirmada neste período.</p>';
+      '<p class="nota">Nenhuma venda paga neste período.</p>';
   }
 
   function desenharLista() {
@@ -188,7 +188,7 @@
     $('#resumo-lista').textContent = `${plural(lista.length, 'pedido', 'pedidos')} na lista, somando ${moeda(soma(lista))}`;
     $('#lista').innerHTML = lista.slice(0, limite).map(p => `<tr data-id="${esc(p.id)}">
       <td>#${p.numero}</td><td>${dataHora(p.criado_em)}</td>
-      <td><strong>${esc(p.cliente)}</strong><small>${esc(p.local)}</small></td>
+      <td><strong>${esc(p.cliente)}</strong><small>${esc(p.cidade)}, ${esc(p.uf)}</small></td>
       <td class="itens">${p.itens.map(i => `${i.quantidade}x ${esc(nomeItem(i))}`).join(', ')}</td>
       <td class="num">${moeda(p.total)}</td><td>${selo(p.status)}</td>
       <td><button class="link" type="button" aria-label="Abrir pedido ${p.numero}">Abrir</button></td></tr>`).join('') ||
@@ -198,6 +198,8 @@
 
   // ---------- detalhe do pedido ----------
   const modal = $('#detalhe');
+  const cepBonito = c => c.replace(/^(\d{5})(\d{3})$/, '$1-$2');
+  const endereco = p => `${p.rua}, ${p.numero_casa}${p.complemento ? ', ' + p.complemento : ''}\n${p.bairro}, ${p.cidade} - ${p.uf}\nCEP ${cepBonito(p.cep)}`;
   function abrir(id) {
     const p = pedidos.find(x => x.id === id);
     if (!p) return;
@@ -207,16 +209,19 @@
     modal.innerHTML = `<div>
       <header><h2>Pedido #${p.numero}</h2><button class="link" type="button" data-fechar>Fechar</button></header>
       <dl class="ficha">
-        ${[['Data', dataHora(p.criado_em)], ['Cliente', p.cliente], ['WhatsApp', p.telefone], ['Entrega', p.local],
-          ['Pagamento', p.pagamento], ...(p.observacao ? [['Observação', p.observacao]] : [])]
+        ${[['Data', dataHora(p.criado_em)], ['Cliente', p.cliente], ['WhatsApp', p.telefone], ['Endereço', endereco(p)],
+          ['Envio', `${p.frete_servico}, até ${window.fmt.dias(p.frete_prazo)}`], ...(p.observacao ? [['Observação', p.observacao]] : [])]
           .map(([n, v]) => `<div><dt>${n}</dt><dd>${esc(v)}</dd></div>`).join('')}
       </dl>
       <ul>${p.itens.map(i => `<li><div><strong>${esc(nomeItem(i))}</strong>${i.quantidade} x ${moeda(i.preco_unitario)}</div>
         <strong>${moeda(i.preco_unitario * i.quantidade)}</strong></li>`).join('')}</ul>
+      <p class="soma"><span>Frete (${esc(p.frete_servico)})</span><span>${moeda(p.frete_valor)}</span></p>
       <p class="total"><span>Total</span><span>${moeda(p.total)}</span></p>
+      <button class="botao claro" type="button" data-copiar>Copiar endereço para a etiqueta</button>
       <a class="botao claro" target="_blank" rel="noopener" href="https://wa.me/${encodeURIComponent(telefone)}?text=${texto}">Chamar no WhatsApp</a>
       <form>
         <label>Status<select name="status">${Object.entries(STATUS).map(([v, n]) => `<option value="${v}" ${v === p.status ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Código de rastreio (o cliente vê)<input name="rastreio" value="${esc(p.rastreio)}" maxlength="40" pattern="[A-Za-z0-9\\-]*" title="Somente letras e números"></label>
         <label>Nota interna (o cliente não vê)<textarea name="nota" rows="3" maxlength="1000">${esc(p.nota_interna)}</textarea></label>
         <p class="erro" role="alert" hidden></p>
         <button class="botao" type="submit">Salvar</button>
@@ -225,13 +230,25 @@
   }
   $('#lista').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) abrir(tr.dataset.id); });
   modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-fechar]')) modal.close(); });
+  modal.addEventListener('click', async e => {
+    const b = e.target.closest('[data-copiar]');
+    if (!b) return;
+    try { await navigator.clipboard.writeText(`${aberto.cliente}\n${endereco(aberto)}`); b.textContent = 'Endereço copiado'; }
+    catch { b.textContent = 'Não foi possível copiar'; }
+  });
   modal.addEventListener('close', () => { modal.innerHTML = ''; aberto = null; });
   modal.addEventListener('submit', async e => {
     e.preventDefault();
     const form = e.target, botao = form.querySelector('[type=submit]'), erro = form.querySelector('.erro');
-    botao.disabled = true; erro.hidden = true;
+    erro.hidden = true;
+    const rastreio = form.rastreio.value.trim().toUpperCase();
+    if (rastreio && ['novo', 'confirmado'].includes(form.status.value)) {
+      erro.textContent = 'Você preencheu o rastreio. Mude o status para "Enviado" antes de salvar.';
+      erro.hidden = false; return;
+    }
+    botao.disabled = true;
     try {
-      await window.api.atualizarPedido(aberto.id, { status: form.status.value, nota_interna: form.nota.value });
+      await window.api.atualizarPedido(aberto.id, { status: form.status.value, nota_interna: form.nota.value, rastreio });
       modal.close();
       await carregar();
     } catch (falha) {
@@ -270,6 +287,44 @@
     } catch (falha) { tratarErro(falha); } finally { botao.disabled = false; }
   });
 
+  // ---------- ajustes: Pix e frete ----------
+  async function carregarAjustes() {
+    try {
+      const [pix, fretes] = await Promise.all([window.api.lerPix(), window.api.listarFretes()]);
+      for (const k of ['pix_chave', 'pix_nome', 'pix_cidade']) $('#form-pix')[k].value = pix[k];
+      const ordem = ['DF', 'Centro-Oeste', 'Sudeste', 'Sul', 'Nordeste', 'Norte'];
+      const campo = (f, nome, rotulo, extra) => `<td><input type="number" name="${nome}" value="${f[nome] === null ? '' : extra.inteiro ? f[nome] : Number(f[nome]).toFixed(2)}"
+        min="${extra.inteiro ? 1 : 0}" max="${extra.inteiro ? 60 : 9999}" step="${extra.inteiro ? 1 : 0.01}" ${extra.inteiro ? 'required' : ''} aria-label="${rotulo}, ${f.regiao}, ${f.servico}"></td>`;
+      $('#lista-fretes').innerHTML = fretes.sort((a, b) => ordem.indexOf(a.regiao) - ordem.indexOf(b.regiao) || a.servico.localeCompare(b.servico))
+        .map(f => `<tr data-regiao="${esc(f.regiao)}" data-servico="${esc(f.servico)}"><td><strong>${esc(f.regiao)}</strong><small>${esc(f.servico)}</small></td>
+          ${campo(f, 'preco_pequeno', 'Pacote pequeno', {})}${campo(f, 'preco_grande', 'Pacote grande', {})}${campo(f, 'prazo', 'Prazo', { inteiro: true })}
+          <td><button class="link" type="button">Salvar</button></td></tr>`).join('');
+    } catch (e) { tratarErro(e); }
+  }
+  $('#form-pix').addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target, botao = form.querySelector('button');
+    botao.disabled = true;
+    try {
+      await window.api.salvarPix({ pix_chave: form.pix_chave.value.trim(), pix_nome: form.pix_nome.value.trim(), pix_cidade: form.pix_cidade.value.trim() });
+      botao.textContent = 'Salvo'; $('#erro-geral').hidden = true;
+    } catch (falha) { tratarErro(falha); } finally { botao.disabled = false; }
+  });
+  $('#form-pix').addEventListener('input', e => { e.currentTarget.querySelector('button').textContent = 'Salvar Pix'; });
+  $('#lista-fretes').addEventListener('input', e => { e.target.closest('tr').querySelector('button').textContent = 'Salvar'; });
+  $('#lista-fretes').addEventListener('click', async e => {
+    const botao = e.target.closest('button');
+    if (!botao) return;
+    const tr = botao.closest('tr'), campos = [...tr.querySelectorAll('input')];
+    if (!campos.every(c => c.reportValidity())) return;
+    botao.disabled = true;
+    try {
+      await window.api.atualizarFrete(tr.dataset.regiao, tr.dataset.servico,
+        Object.fromEntries(campos.map(c => [c.name, c.value === '' ? null : Number(c.value)])));
+      botao.textContent = 'Salvo'; $('#erro-geral').hidden = true;
+    } catch (falha) { tratarErro(falha); } finally { botao.disabled = false; }
+  });
+
   // ---------- CSV ----------
   $('#exportar').addEventListener('click', () => {
     const celula = v => {
@@ -277,10 +332,10 @@
       if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; // impede que o Excel execute texto de cliente como fórmula
       return `"${t.replace(/"/g, '""')}"`;
     };
-    const linhas = [['Pedido', 'Data', 'Cliente', 'Telefone', 'Entrega', 'Pagamento', 'Itens', 'Total', 'Status', 'Observação', 'Nota interna'],
-      ...filtrados().map(p => [p.numero, dataHora(p.criado_em), p.cliente, p.telefone, p.local, p.pagamento,
-        p.itens.map(i => `${i.quantidade}x ${nomeItem(i)}`).join(' | '), Number(p.total).toFixed(2).replace('.', ','),
-        STATUS[p.status], p.observacao, p.nota_interna])];
+    const linhas = [['Pedido', 'Data', 'Cliente', 'Telefone', 'Endereço', 'Itens', 'Envio', 'Frete', 'Total', 'Status', 'Rastreio', 'Observação', 'Nota interna'],
+      ...filtrados().map(p => [p.numero, dataHora(p.criado_em), p.cliente, p.telefone, endereco(p).replace(/\n/g, ', '),
+        p.itens.map(i => `${i.quantidade}x ${nomeItem(i)}`).join(' | '), p.frete_servico, Number(p.frete_valor).toFixed(2).replace('.', ','), Number(p.total).toFixed(2).replace('.', ','),
+        STATUS[p.status], p.rastreio, p.observacao, p.nota_interna])];
     const url = URL.createObjectURL(new Blob(['\ufeff' + linhas.map(l => l.map(celula).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
     const a = document.createElement('a');
     const h = new Date();
@@ -296,12 +351,14 @@
   $('#periodo').addEventListener('change', () => { limite = POR_PAGINA; desenhar(); });
   for (const id of ['#busca', '#filtro-status']) $(id).addEventListener('input', () => { limite = POR_PAGINA; desenharLista(); });
   $('#mais').addEventListener('click', () => { limite += POR_PAGINA; desenharLista(); });
-  $('#atualizar').addEventListener('click', () => { carregar(); if (!$('#aba-produtos').hidden) carregarProdutos(); });
+  $('#atualizar').addEventListener('click', () => { carregar(); if (!$('#aba-produtos').hidden) carregarProdutos(); if (!$('#aba-ajustes').hidden) carregarAjustes(); });
   document.querySelectorAll('[data-aba]').forEach(b => b.addEventListener('click', () => {
     document.querySelectorAll('[data-aba]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
     $('#aba-pedidos').hidden = b.dataset.aba !== 'pedidos';
     $('#aba-produtos').hidden = b.dataset.aba !== 'produtos';
+    $('#aba-ajustes').hidden = b.dataset.aba !== 'ajustes';
     if (b.dataset.aba === 'produtos') carregarProdutos();
+    if (b.dataset.aba === 'ajustes') carregarAjustes();
   }));
 
   function prepararDemo() {

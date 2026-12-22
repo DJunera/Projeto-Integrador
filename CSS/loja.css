@@ -168,3 +168,33 @@ body:has(dialog[open]) { overflow: hidden; }
   html { scroll-behavior: auto; }
   * { transition: none !important; }
 }
+
+/* Endereço, frete e acompanhamento do pedido */
+.dupla { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.dupla.cidade { grid-template-columns: 1fr 76px; }
+.dupla [name=uf] { text-transform: uppercase; }
+fieldset { border: 0; margin: 0; padding: 0; min-width: 0; }
+legend { font-weight: 500; padding: 0; margin-bottom: 4px; }
+#fretes { display: grid; gap: 8px; }
+.carrinho form .opcao-frete { grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 10px 13px; background: #fff; border: 1px solid #a8967a; border-radius: 6px; cursor: pointer; }
+.opcao-frete:has(:checked) { border-color: var(--laranja); box-shadow: inset 0 0 0 1px var(--laranja); }
+.opcao-frete input { width: 18px; height: 18px; accent-color: var(--laranja); }
+.opcao-frete small { display: block; font-weight: 400; color: var(--suave); }
+.soma { display: flex; justify-content: space-between; }
+.acompanhar { max-width: 760px; padding-block: 40px 72px; display: grid; gap: 22px; }
+.acompanhar h1 { font-size: clamp(2.2rem, 5vw, 3rem); }
+.caixa { background: #fff; border: 1px solid var(--linha); border-radius: 8px; padding: 22px; display: grid; gap: 14px; justify-items: start; }
+.caixa > * { max-width: 100%; }
+.caixa h2 { font-size: 1.6rem; }
+.caixa .soma, .caixa .total { width: 100%; gap: 16px; }
+.etapas { list-style: none; padding: 0; margin: 0; display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+.etapas li { border-top: 5px solid var(--linha); padding-top: 8px; color: var(--suave); }
+.etapas .feita { border-color: var(--laranja); color: var(--texto); }
+.etapas [aria-current] { font-weight: 600; }
+.qr { width: 220px; height: 220px; }
+.qr svg { display: block; width: 100%; height: 100%; }
+.copia { font-family: ui-monospace, Consolas, monospace; font-size: .85rem; resize: none; }
+.lista-pedidos { list-style: none; margin: 0; padding: 0; display: grid; gap: 10px; }
+.lista-pedidos a { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 4px 16px; padding: 16px 18px; background: #fff; border: 1px solid var(--linha); border-radius: 8px; color: inherit; text-decoration: none; }
+.lista-pedidos a:hover { border-color: var(--marrom); }
+@media (max-width: 560px) { .etapas { grid-template-columns: 1fr 1fr; } }
