@@ -263,7 +263,9 @@ Esta versão substitui a estrutura descrita acima (`componentes/`, `ComponentesJ
 
 Sem o Supabase, o site roda em **modo demonstração**: os pedidos ficam só no navegador de quem comprou e **não chegam à loja**. Não publique nesse modo para clientes reais.
 
-## Como ligar a dashboard aos pedidos reais
+## Banco de dados
+
+O site já está ligado ao projeto `clube-da-sobrevivencia` no Supabase. Os passos abaixo servem para criar o administrador (3 a 5) ou refazer a ligação em outro projeto.
 
 1. Crie uma conta e um projeto em https://supabase.com.
 2. No projeto, abra **SQL Editor**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**.
