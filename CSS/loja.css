@@ -80,7 +80,7 @@ input, select, textarea { width: 100%; padding: 10px 13px; border: 1px solid #a8
 
 .grade { display: grid; grid-template-columns: repeat(auto-fill, minmax(250px, 1fr)); gap: 22px; }
 .cartao { display: flex; flex-direction: column; background: #fff; border: 1px solid var(--linha); border-radius: 8px; overflow: hidden; }
-.cartao > a { color: inherit; text-decoration: none; flex: 1; }
+.cartao > a:not(.botao) { color: inherit; text-decoration: none; flex: 1; }
 .cartao .foto { aspect-ratio: 1; padding: 14px; overflow: hidden; }
 .cartao img { width: 100%; height: 100%; object-fit: contain; transition: transform .25s; }
 .cartao a:hover img { transform: scale(1.04); }
