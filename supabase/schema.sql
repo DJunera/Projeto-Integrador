@@ -84,11 +84,54 @@ alter table public.pedidos add column if not exists pago_em timestamptz;   -- pr
 alter table public.pedidos add column if not exists mp_id bigint;          -- pagamento no Mercado Pago
 alter table public.pedidos add column if not exists mp_status text not null default '';
 
--- Quem é administrador
+-- Limite de acessos. Guarda só um resumo (hash com sal) do IP, por no máximo 1 dia de uso.
+create schema if not exists private;
+revoke all on schema private from public;
+create table if not exists private.sal (id boolean primary key default true check (id), valor uuid not null default gen_random_uuid());
+insert into private.sal default values on conflict do nothing;
+create table if not exists private.acessos (chave text not null, em timestamptz not null default now());
+create index if not exists acessos_chave_idx on private.acessos (chave, em);
+create index if not exists acessos_em_idx on private.acessos (em);
+
+create or replace function public.permitir_acesso(p_chave text, p_max integer, p_segundos integer) returns boolean
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_chave text;
+begin
+  select encode(sha256(convert_to(valor::text || p_chave, 'UTF8')), 'hex') into v_chave from private.sal;
+  perform pg_advisory_xact_lock(hashtextextended(v_chave, 0)); -- requisições simultâneas contam uma a uma
+  delete from private.acessos where em < now() - interval '1 day';
+  if (select count(*) from private.acessos
+      where chave = v_chave and em > now() - make_interval(secs => p_segundos)) >= p_max then
+    return false;
+  end if;
+  insert into private.acessos (chave) values (v_chave);
+  return true;
+end;
+$$;
+revoke all on function public.permitir_acesso(text, integer, integer) from public, anon, authenticated;
+grant execute on function public.permitir_acesso(text, integer, integer) to service_role;
+
+create or replace function public.ip_do_visitante() returns text
+language sql stable set search_path = ''
+as $$
+  select coalesce(h ->> 'cf-connecting-ip', trim(split_part(h ->> 'x-forwarded-for', ',', 1)), '')
+  from (select nullif(current_setting('request.headers', true), '')::json as h) x;
+$$;
+revoke all on function public.ip_do_visitante() from public, anon, authenticated;
+
+-- Quando o cliente declarou ter 18 anos (só em pedidos com itens restritos)
+alter table public.pedidos add column if not exists maior_idade_em timestamptz;
+
+-- Quem é administrador. Com o segundo fator ativado, a senha sozinha não basta (aal2 = senha + código).
 create or replace function public.is_admin() returns boolean
 language sql stable security definer set search_path = ''
 as $$
-  select exists (select 1 from public.administradores where user_id = (select auth.uid()));
+  select exists (select 1 from public.administradores where user_id = (select auth.uid()))
+    and (coalesce((select auth.jwt()) ->> 'aal', 'aal1') = 'aal2'
+         or not exists (select 1 from auth.mfa_factors
+                        where user_id = (select auth.uid()) and status = 'verified'));
 $$;
 
 -- Região pelo CEP (não pelo estado digitado, que o cliente poderia trocar para pagar menos).
@@ -112,7 +155,7 @@ create or replace function public.criar_pedido(p_pedido jsonb, p_itens jsonb) re
 language plpgsql security definer set search_path = ''
 as $$
 declare
-  v_id     uuid := (p_pedido ->> 'id')::uuid;
+  v_id     uuid;
   v_tel    text := coalesce(p_pedido ->> 'telefone', '');
   v_numero bigint;
   v_total  numeric(10,2) := 0;
@@ -122,9 +165,12 @@ declare
   v_var    text;
   v_unid   integer := 0;
   v_grande boolean := false;
+  v_restrito boolean := false;
+  v_ip     text := public.ip_do_visitante();
   v_frete  public.fretes;
   v_valor  numeric(10,2);
 begin
+  v_id := (p_pedido ->> 'id')::uuid;
   if p_itens is null or jsonb_typeof(p_itens) <> 'array'
      or jsonb_array_length(p_itens) not between 1 and 30 then
     raise exception 'O carrinho está vazio ou grande demais.';
@@ -140,6 +186,12 @@ begin
   if (select count(*) from public.pedidos
       where telefone = v_tel and criado_em > now() - interval '1 hour') >= 5 then
     raise exception 'Muitos pedidos seguidos com este telefone. Peça ajuda pelo WhatsApp.';
+  end if;
+
+  -- Limite por conexão e geral. Pedidos recusados não contam (a transação é desfeita).
+  if (v_ip <> '' and not public.permitir_acesso('pedido:' || v_ip, 10, 3600))
+     or not public.permitir_acesso('pedido:todos', 100, 3600) then
+    raise exception 'Muitos pedidos em pouco tempo. Tente mais tarde ou peça ajuda pelo WhatsApp.';
   end if;
 
   select * into v_frete from public.fretes
@@ -182,6 +234,7 @@ begin
     v_total := v_total + v_prod.preco * v_qtd;
     v_unid := v_unid + v_qtd;
     v_grande := v_grande or v_prod.volumoso;
+    v_restrito := v_restrito or v_prod.restrito;
   end loop;
 
   -- Mesma regra de JS/api.js: pacote grande com item volumoso ou mais de 4 unidades.
@@ -196,8 +249,14 @@ begin
     raise exception 'Os preços foram atualizados. Recarregue a página e confira o novo total.';
   end if;
 
-  update public.pedidos set total = v_total, frete_valor = v_valor where id = v_id;
+  update public.pedidos set total = v_total, frete_valor = v_valor,
+    maior_idade_em = case when v_restrito then now() end where id = v_id;
   return jsonb_build_object('numero', v_numero, 'total', v_total);
+exception
+  -- Troca erros técnicos do banco por uma mensagem que não revela a estrutura interna.
+  when check_violation or not_null_violation or invalid_text_representation or numeric_value_out_of_range
+    or invalid_parameter_value or untranslatable_character then
+    raise exception 'Confira os dados do pedido e tente de novo.';
 end;
 $$;
 

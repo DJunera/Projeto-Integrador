@@ -16,6 +16,8 @@
     $('#lista').innerHTML = ''; // não deixa dados de clientes na tela
     $('#painel').hidden = true;
     $('#login').hidden = false;
+    $('#form-login').hidden = false; $('#form-codigo').hidden = true; $('#form-codigo').reset();
+    fecharAtivacao();
     const erro = $('#form-login .erro');
     erro.hidden = !texto; erro.textContent = texto || '';
   }
@@ -31,14 +33,33 @@
     const form = e.target, botao = form.querySelector('button'), erro = form.querySelector('.erro');
     botao.disabled = true; erro.hidden = true;
     try {
-      await window.api.entrar(form.email.value.trim(), form.senha.value);
+      const { faltaCodigo } = await window.api.entrar(form.email.value.trim(), form.senha.value);
       form.reset();
+      if (faltaCodigo) {
+        form.hidden = true; $('#form-codigo').hidden = false; $('#form-codigo').codigo.focus();
+        return;
+      }
       await iniciar();
     } catch (falha) {
       erro.textContent = /invalid login/i.test(falha.message) ? 'E-mail ou senha incorretos.' : falha.message;
       erro.hidden = false;
     } finally { botao.disabled = false; }
   });
+  const erroCodigo = e => /invalid|expired/i.test(e.message) ? 'Código incorreto ou vencido. Digite o código atual do aplicativo.' : e.message;
+  $('#form-codigo').addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target, botao = form.querySelector('button'), erro = form.querySelector('.erro');
+    botao.disabled = true; erro.hidden = true;
+    try {
+      await window.api.confirmarCodigo(form.codigo.value);
+      form.reset();
+      await iniciar();
+    } catch (falha) {
+      if (falha.sessaoExpirada) return mostrarLogin(falha.message);
+      erro.textContent = erroCodigo(falha); erro.hidden = false; form.codigo.select();
+    } finally { botao.disabled = false; }
+  });
+  $('#cancelar-codigo').addEventListener('click', async () => { await window.api.sair(); mostrarLogin(); });
   $('#sair').addEventListener('click', async () => { await window.api.sair(); mostrarLogin(); });
 
   // ---------- dados ----------
@@ -179,8 +200,9 @@
     }
     const lista = [...contagem.values()].sort((a, b) => b.qtd - a.qtd).slice(0, 6);
     $('#grafico-produtos').innerHTML = lista.map(x => `<div class="linha-produto">
-      <span>${esc(x.nome)}</span><b>${x.qtd}</b><i style="width:${x.qtd / lista[0].qtd * 100}%"></i></div>`).join('') ||
+      <span>${esc(x.nome)}</span><b>${x.qtd}</b><i data-parte="${x.qtd / lista[0].qtd * 100}"></i></div>`).join('') ||
       '<p class="nota">Nenhuma venda paga neste período.</p>';
+    document.querySelectorAll('#grafico-produtos i').forEach(i => { i.style.width = i.dataset.parte + '%'; });
   }
 
   function desenharLista() {
@@ -192,7 +214,7 @@
       <td class="itens">${p.itens.map(i => `${i.quantidade}x ${esc(nomeItem(i))}`).join(', ')}</td>
       <td class="num">${moeda(p.total)}</td><td>${selo(p.status)}${avisoPagamento(p) ? '<small class="erro">Conferir pagamento</small>' : ''}</td>
       <td><button class="link" type="button" aria-label="Abrir pedido ${p.numero}">Abrir</button></td></tr>`).join('') ||
-      `<tr style="cursor:default"><td colspan="7" class="vazio">${pedidos.length ? 'Nenhum pedido com esses filtros.' : 'Nenhum pedido ainda. Assim que alguém comprar na loja, aparece aqui.'}</td></tr>`;
+      `<tr class="sem-linhas"><td colspan="7" class="vazio">${pedidos.length ? 'Nenhum pedido com esses filtros.' : 'Nenhum pedido ainda. Assim que alguém comprar na loja, aparece aqui.'}</td></tr>`;
     $('#mais').hidden = lista.length <= limite;
   }
 
@@ -217,6 +239,7 @@
       <dl class="ficha">
         ${[['Data', dataHora(p.criado_em)], ['Cliente', p.cliente], ['WhatsApp', p.telefone], ...(p.email ? [['E-mail', p.email]] : []), ['Endereço', endereco(p)],
           ['Envio', `${p.frete_servico}, até ${window.fmt.dias(p.frete_prazo)}`], ...(p.pago_em ? [['Pix', `confirmado pelo Mercado Pago em ${dataHora(p.pago_em)}`]] : []),
+          ...(p.maior_idade_em ? [['Maior de 18', `declarado em ${dataHora(p.maior_idade_em)}`]] : []),
           ...(p.observacao ? [['Observação', p.observacao]] : [])]
           .map(([n, v]) => `<div><dt>${n}</dt><dd>${esc(v)}</dd></div>`).join('')}
       </dl>
@@ -346,6 +369,51 @@
     } catch (falha) { tratarErro(falha); } finally { botao.disabled = false; }
   });
 
+  // ---------- segurança: segundo fator ----------
+  let fatorNovo = '';
+  function fecharAtivacao() {
+    const form = $('#ativar-2fa');
+    fatorNovo = ''; form.hidden = true; form.reset();
+    form.querySelector('.qr').innerHTML = ''; form.querySelector('code').textContent = '';
+  }
+  async function carregarSeguranca() {
+    fecharAtivacao();
+    $('#iniciar-2fa').hidden = true;
+    if (!window.api.online) { $('#estado-2fa').textContent = 'Disponível somente com o Supabase conectado.'; return; }
+    $('#estado-2fa').textContent = 'Verificando...';
+    try {
+      const ativo = await window.api.segundoFatorAtivo();
+      $('#estado-2fa').textContent = ativo
+        ? 'Ativada. Além da senha, a entrada pede o código do seu aplicativo.'
+        : 'Desativada. Quem descobrir sua senha consegue ver os dados dos clientes.';
+      $('#iniciar-2fa').hidden = ativo;
+    } catch (e) { $('#estado-2fa').textContent = ''; tratarErro(e); }
+  }
+  $('#iniciar-2fa').addEventListener('click', async e => {
+    const botao = e.target; botao.disabled = true;
+    try {
+      const f = await window.api.iniciarSegundoFator();
+      fatorNovo = f.id;
+      const qr = qrcode(0, 'M'); qr.addData(f.uri); qr.make();
+      const form = $('#ativar-2fa');
+      form.querySelector('.qr').innerHTML = qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true });
+      form.querySelector('code').textContent = f.segredo;
+      form.hidden = false; botao.hidden = true; form.codigo.focus();
+    } catch (falha) { tratarErro(falha); } finally { botao.disabled = false; }
+  });
+  $('#ativar-2fa').addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target, botao = form.querySelector('[type=submit]'), erro = form.querySelector('.erro');
+    botao.disabled = true; erro.hidden = true;
+    try {
+      await window.api.ativarSegundoFator(fatorNovo, form.codigo.value);
+      await carregarSeguranca();
+    } catch (falha) {
+      if (falha.sessaoExpirada) return tratarErro(falha);
+      erro.textContent = erroCodigo(falha); erro.hidden = false; form.codigo.select();
+    } finally { botao.disabled = false; }
+  });
+
   // ---------- CSV ----------
   $('#exportar').addEventListener('click', () => {
     const celula = v => {
@@ -378,6 +446,8 @@
     $('#aba-pedidos').hidden = b.dataset.aba !== 'pedidos';
     $('#aba-produtos').hidden = b.dataset.aba !== 'produtos';
     $('#aba-ajustes').hidden = b.dataset.aba !== 'ajustes';
+    $('#aba-seguranca').hidden = b.dataset.aba !== 'seguranca';
+    if (b.dataset.aba === 'seguranca') carregarSeguranca(); else fecharAtivacao();
     if (b.dataset.aba === 'produtos') carregarProdutos();
     if (b.dataset.aba === 'ajustes') carregarAjustes();
   }));
@@ -395,6 +465,7 @@
   }
 
   async function iniciar() {
+    try { await window.api.conferirAdmin(); } catch (e) { return mostrarLogin(e.message); }
     $('#login').hidden = true;
     $('#painel').hidden = false;
     await carregar();

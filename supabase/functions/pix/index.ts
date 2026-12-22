@@ -14,7 +14,7 @@ const MP = 'https://api.mercadopago.com';
 const BANCO = Deno.env.get('SUPABASE_URL')!;
 const UUID = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 const CORS = {
-  'Access-Control-Allow-Origin': '*',
+  'Access-Control-Allow-Origin': 'https://djunera.github.io', // troque se o site mudar de endereço
   'Access-Control-Allow-Headers': 'apikey, authorization, content-type',
   'Access-Control-Allow-Methods': 'POST, OPTIONS'
 };
@@ -36,6 +36,11 @@ async function banco(caminho: string, metodo = 'GET', corpo?: unknown) {
   });
   if (!r.ok) throw new Error(`Banco respondeu ${r.status}: ${await r.text()}`);
   return r.json();
+}
+
+async function permitido(req: Request, uso: string, maximo: number) {
+  const ip = req.headers.get('cf-connecting-ip') ?? req.headers.get('x-forwarded-for')?.split(',')[0].trim() ?? '';
+  return await banco('rpc/permitir_acesso', 'POST', { p_chave: `${uso}:${ip}`, p_max: maximo, p_segundos: 600 });
 }
 
 async function mercadoPago(token: string, caminho: string, corpo?: unknown, idempotencia?: string) {
@@ -147,6 +152,7 @@ Deno.serve(async (req: Request) => {
       const tipo = corpo?.type ?? url.searchParams.get('type') ?? url.searchParams.get('topic');
       const id = String(corpo?.data?.id ?? url.searchParams.get('data.id') ?? url.searchParams.get('id') ?? '');
       if (!token || tipo !== 'payment' || !/^\d{1,18}$/.test(id)) return responder({ ok: true });
+      if (!await permitido(req, 'aviso', 300)) return responder({ message: 'Muitas requisições.' }, 429);
       try {
         await registrar(await mercadoPago(token, `/v1/payments/${id}`));
       } catch (e) {
@@ -156,6 +162,7 @@ Deno.serve(async (req: Request) => {
     }
     if (corpo?.acao === 'estado') return await estado(req, token);
     if (!UUID.test(String(corpo?.pedido ?? ''))) return responder({ message: 'Pedido inválido.' }, 400);
+    if (!await permitido(req, 'pix', 60)) return responder({ message: 'Muitas requisições. Aguarde alguns minutos.' }, 429);
     return await cobrar(corpo.pedido, token);
   } catch (e) {
     console.error(e); // detalhes só no log; erro 500 faz o Mercado Pago reenviar o aviso

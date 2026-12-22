@@ -2,13 +2,12 @@
 <html lang="pt-BR">
 <head>
   <meta charset="UTF-8">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self' https://rmydfedskjjlsqlycbso.supabase.co https://viacep.com.br; form-action 'self'; base-uri 'none'">
+  <meta name="referrer" content="strict-origin-when-cross-origin">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
   <meta name="robots" content="noindex">
   <title>Dashboard | Clube da Sobrevivência</title>
   <link rel="icon" href="img/Logo.png">
-  <link rel="preconnect" href="https://fonts.googleapis.com">
-  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
   <link rel="stylesheet" href="CSS/loja.css">
   <link rel="stylesheet" href="CSS/admin.css">
 </head>
@@ -22,6 +21,12 @@
       <p class="erro" role="alert" hidden></p>
       <button class="botao" type="submit">Entrar</button>
     </form>
+    <form id="form-codigo" hidden>
+      <label>Código do aplicativo autenticador<input name="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" title="6 números" maxlength="6" required></label>
+      <p class="erro" role="alert" hidden></p>
+      <button class="botao" type="submit">Confirmar</button>
+      <button class="link" type="button" id="cancelar-codigo">Usar outra conta</button>
+    </form>
     <a href="index.html">Voltar para a loja</a>
   </main>
 
@@ -32,6 +37,7 @@
         <button type="button" data-aba="pedidos" aria-pressed="true">Pedidos</button>
         <button type="button" data-aba="produtos" aria-pressed="false">Produtos</button>
         <button type="button" data-aba="ajustes" aria-pressed="false">Pix e frete</button>
+        <button type="button" data-aba="seguranca" aria-pressed="false">Segurança</button>
       </div>
       <button class="botao-topo" type="button" id="atualizar">Atualizar</button>
       <button class="botao-topo" type="button" id="sair">Sair</button>
@@ -99,7 +105,7 @@
       <section id="aba-ajustes" hidden>
         <div class="linha-titulo"><h1>Pix e frete</h1></div>
         <h2>Confirmação automática</h2>
-        <p id="estado-pix" class="nota" role="status" style="margin-bottom:28px"></p>
+        <p id="estado-pix" class="nota" role="status"></p>
         <form id="form-pix" class="form-pix">
           <h2>Chave Pix manual</h2>
           <p class="nota">Os clientes veem estes dados para pagar o pedido. Confira a chave com atenção: o dinheiro vai para ela. Telefone deve começar com +55.</p>
@@ -117,6 +123,21 @@
           </table>
         </div>
       </section>
+
+      <section id="aba-seguranca" hidden>
+        <div class="linha-titulo"><h1>Segurança</h1></div>
+        <h2>Verificação em duas etapas</h2>
+        <p id="estado-2fa" class="nota" role="status"></p>
+        <button class="botao" type="button" id="iniciar-2fa" hidden>Ativar verificação em duas etapas</button>
+        <form id="ativar-2fa" hidden>
+          <p>1. Leia o QR Code com um aplicativo autenticador, como Google Authenticator ou Microsoft Authenticator.</p>
+          <div class="qr" role="img" aria-label="QR Code para o aplicativo autenticador"></div>
+          <p>Sem câmera? Digite este código no aplicativo: <code></code></p>
+          <label>2. Digite os 6 números que aparecem no aplicativo<input name="codigo" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]{6}" title="6 números" maxlength="6" required></label>
+          <p class="erro" role="alert" hidden></p>
+          <button class="botao" type="submit">Confirmar e ativar</button>
+        </form>
+      </section>
     </main>
   </div>
 
@@ -126,6 +147,7 @@
   <script src="JS/config.js"></script>
   <script src="JS/produtos.js"></script>
   <script src="JS/api.js"></script>
+  <script src="JS/vendor/qrcode.js"></script>
   <script src="JS/admin.js"></script>
 </body>
 </html>

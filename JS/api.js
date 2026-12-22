@@ -1,6 +1,11 @@
 // Camada de dados: usa o Supabase quando configurado; senão, o localStorage (demonstração).
 // Também guarda as funções de formatação usadas pela loja e pela dashboard.
 (function () {
+  // Impede que outro site mostre esta página dentro de um quadro para enganar quem clica.
+  if (window.top !== window.self) {
+    document.body.textContent = 'Abra esta página diretamente no navegador.';
+    throw new Error('Página aberta dentro de outro site.');
+  }
   const { supabaseUrl, supabaseKey } = window.CONFIG;
   const online = Boolean(supabaseUrl && supabaseKey);
   const base = supabaseUrl.replace(/\/+$/, '');
@@ -64,10 +69,11 @@
   let sessao = null;
   try { sessao = JSON.parse(sessionStorage.getItem(CHAVE_SESSAO)); } catch { /* sem sessão */ }
 
-  function salvarSessao(s) {
+  function salvarSessao(s, pendente = '') {
     sessao = s && {
       token: s.access_token, refresh: s.refresh_token,
-      expira: Date.now() + (s.expires_in - 60) * 1000
+      expira: Date.now() + (s.expires_in - 60) * 1000,
+      pendente // id do segundo fator que ainda falta confirmar
     };
     if (sessao) sessionStorage.setItem(CHAVE_SESSAO, JSON.stringify(sessao));
     else sessionStorage.removeItem(CHAVE_SESSAO);
@@ -114,13 +120,28 @@
     if (Date.now() < sessao.expira) return sessao.token;
     renovando ??= chamar('/auth/v1/token?grant_type=refresh_token', {
       metodo: 'POST', corpo: { refresh_token: sessao.refresh }
-    }).then(salvarSessao).catch(e => {
+    }).then(s => salvarSessao(s, sessao?.pendente)).catch(e => {
       if (!e.status) throw e;            // queda de internet não encerra a sessão
       salvarSessao(null); throw sessaoExpirada();
     }).finally(() => { renovando = null; });
     await renovando;
     return sessao.token;
   }
+
+  async function exigirAdmin() {
+    if (await chamar('/rest/v1/rpc/is_admin', { metodo: 'POST', corpo: {}, autenticado: true })) return;
+    salvarSessao(null);
+    throw new Error('Esta conta não tem permissão de administrador.');
+  }
+  // Confere o código do aplicativo autenticador e troca a sessão por uma com segundo fator.
+  async function confirmarFator(id, codigo) {
+    const caminho = `/auth/v1/factors/${encodeURIComponent(id)}`;
+    const desafio = await chamar(caminho + '/challenge', { metodo: 'POST', corpo: {}, autenticado: true });
+    salvarSessao(await chamar(caminho + '/verify', {
+      metodo: 'POST', corpo: { challenge_id: desafio.id, code: codigo }, autenticado: true
+    }));
+  }
+  const listarFatores = async () => (await chamar('/auth/v1/user', { autenticado: true })).factors || [];
 
   const remoto = {
     async listarProdutos() {
@@ -154,20 +175,35 @@
       if (!linhas.length) throw new Error('Sem permissão para alterar o Pix.');
     },
     async entrar(email, senha) {
-      salvarSessao(await chamar('/auth/v1/token?grant_type=password', {
-        metodo: 'POST', corpo: { email, password: senha }
-      }));
-      const admin = await chamar('/rest/v1/rpc/is_admin', { metodo: 'POST', corpo: {}, autenticado: true });
-      if (!admin) {
-        salvarSessao(null);
-        throw new Error('Esta conta não tem permissão de administrador.');
-      }
+      const s = await chamar('/auth/v1/token?grant_type=password', { metodo: 'POST', corpo: { email, password: senha } });
+      const fator = (s.user?.factors || []).find(f => f.status === 'verified');
+      salvarSessao(s, fator?.id);
+      if (!fator) await exigirAdmin();
+      return { faltaCodigo: Boolean(fator) };
     },
+    async confirmarCodigo(codigo) {
+      if (!sessao?.pendente) throw sessaoExpirada();
+      await confirmarFator(sessao.pendente, codigo);
+      await exigirAdmin();
+    },
+    conferirAdmin: exigirAdmin,
+    async segundoFatorAtivo() { return (await listarFatores()).some(f => f.status === 'verified'); },
+    async iniciarSegundoFator() {
+      for (const f of await listarFatores()) { // sobras de uma ativação que não terminou
+        if (f.status !== 'verified') await chamar(`/auth/v1/factors/${encodeURIComponent(f.id)}`, { metodo: 'DELETE', autenticado: true });
+      }
+      const f = await chamar('/auth/v1/factors', {
+        metodo: 'POST', autenticado: true,
+        corpo: { factor_type: 'totp', friendly_name: 'Dashboard', issuer: 'Clube da Sobrevivencia' }
+      });
+      return { id: f.id, uri: f.totp.uri, segredo: f.totp.secret };
+    },
+    ativarSegundoFator: confirmarFator,
     async sair() {
       try { await chamar('/auth/v1/logout', { metodo: 'POST', corpo: {}, autenticado: true }); } catch { /* sai mesmo assim */ }
       salvarSessao(null);
     },
-    logado: () => Boolean(sessao),
+    logado: () => Boolean(sessao && !sessao.pendente),
     async listarPedidos() {
       const pagina = 500, todos = [];
       for (let inicio = 0; ; inicio += pagina) {
@@ -241,7 +277,8 @@
     },
     async lerPix() { return ler(PIX, { pix_chave: '', pix_nome: '', pix_cidade: '' }); },
     async salvarPix(pix) { gravar(PIX, pix); },
-    async entrar() {}, async sair() {}, logado: () => true,
+    async entrar() { return { faltaCodigo: false }; }, async sair() {}, logado: () => true, async conferirAdmin() {},
+    async segundoFatorAtivo() { return false; },
     async listarPedidos() { return ler(PEDIDOS, []).sort((a, b) => b.numero - a.numero); },
     async atualizarPedido(id, mudancas) {
       gravar(PEDIDOS, ler(PEDIDOS, []).map(p => p.id === id ? { ...p, ...mudancas } : p));

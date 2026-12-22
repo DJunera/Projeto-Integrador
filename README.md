@@ -299,6 +299,13 @@ O endereço de aviso vai junto com cada cobrança; não é preciso configurar we
 
 Produtos com preço vazio aparecem como **Em breve** e não podem ser comprados. Preencha o preço na aba **Produtos** da dashboard para começar a vender.
 
+## Segurança
+
+- **Verificação em duas etapas:** ative na aba **Segurança** da dashboard. Depois disso, o banco recusa quem entrar só com a senha. Se perder o celular, remova o fator em **Authentication > Users**, no Supabase.
+- **Limites:** 10 pedidos por hora por conexão, 5 por telefone e 100 no total. A cobrança Pix aceita 60 consultas a cada 10 minutos por conexão. O IP é guardado só como hash e apagado depois de 1 dia, no acesso seguinte.
+- **Content-Security-Policy:** cada página só carrega arquivos do próprio site e só fala com o Supabase e o ViaCEP. Ao usar outro serviço, atualize a linha em todos os `.html`.
+- **Testes:** com o Node.js instalado, rode `npm install` e `npm test` dentro da pasta `testes` antes de publicar.
+
 ## Fluxo de uma venda
 
 1. O cliente informa o endereço, escolhe o frete e faz o pedido. O pedido aparece na dashboard como **Aguardando Pix**.

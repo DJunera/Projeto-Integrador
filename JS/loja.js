@@ -114,7 +114,7 @@
             <button class="botao" type="button" data-adicionar="${p.id}" ${p.disponivel ? '' : 'disabled'}>${p.disponivel ? 'Adicionar ao carrinho' : indisponivel(p)}</button>
             <a class="botao claro" target="_blank" rel="noopener" href="${whatsapp(`Olá! Tenho uma dúvida sobre: ${p.nome}.`)}">Tirar dúvida no WhatsApp</a>
           </div>
-          ${p.restrito ? '<p class="nota" style="margin-top:18px">Venda somente para maiores de 18 anos.</p>' : ''}
+          ${p.restrito ? '<p class="nota idade">Venda somente para maiores de 18 anos.</p>' : ''}
         </div>
       </div>
       <section class="relacionados"><h2>Veja também</h2><div class="grade">${outros.map(cartao).join('')}</div></section>`;
