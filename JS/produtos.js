@@ -1,11 +1,14 @@
 // Catálogo da loja. Para um produto novo: adicione aqui, crie a página em
 // Produtos/ (copie uma existente e troque o data-produto) e, com o Supabase
 // ligado, insira também uma linha na tabela "produtos".
+// preco: null = aparece como "Em breve" e não pode ser comprado até ganhar um preço.
 // Com o Supabase ligado, preço e disponibilidade vêm do banco (editáveis na dashboard).
 window.CATEGORIAS = {
   laminas: 'Facas e canivetes',
   equipamentos: 'Mochilas e acessórios',
-  socorros: 'Primeiros socorros'
+  socorros: 'Primeiros socorros',
+  pesca: 'Pesca',
+  defesa: 'Defesa pessoal'
 };
 
 window.PRODUTOS = [
@@ -57,6 +60,78 @@ window.PRODUTOS = [
     categoria: 'laminas', restrito: true, pagina: 'push-dagger.html',
     imagens: ['push dagger 3.jpeg', 'push dagger 1.jpeg', 'push dagger 2.jpeg', 'push dagger 4.jpeg'],
     descricao: 'Pequeno, discreto e potente, o Push Dagger é ideal para defesa e uso tático. Sua empunhadura ergonômica garante precisão e firmeza em qualquer situação.'
+  },
+  {
+    id: 'kit-torniquete', nome: 'Kit Torniquete', preco: null,
+    categoria: 'socorros', pagina: 'kit-torniquete.html',
+    imagens: ['kit torniquete.jpeg'],
+    descricao: 'Kit compacto com torniquete, tesoura de resgate, marcador e bolsa para levar tudo junto.'
+  },
+  {
+    id: 'torniquete-desmodus', nome: 'Torniquete T-APH Desmodus', preco: null,
+    categoria: 'socorros', pagina: 'torniquete-desmodus.html',
+    imagens: ['torniquete.jpeg'],
+    descricao: 'Torniquete de aplicação pré-hospitalar T-APH Tático, da Desmodus.'
+  },
+  {
+    id: 'spray-defesa', nome: 'Spray de Defesa CP25', preco: null,
+    categoria: 'defesa', restrito: true, pagina: 'spray-defesa.html',
+    imagens: ['spray gengibre.jpeg'],
+    descricao: 'Spray de autodefesa CP25, da Desmodus. Compacto para levar na bolsa ou na mochila.'
+  },
+  {
+    id: 'bastao-retratil', nome: 'Bastão Retrátil', preco: null,
+    categoria: 'defesa', restrito: true, pagina: 'bastao-retratil.html',
+    imagens: ['bastão retratil.jpeg'],
+    descricao: 'Bastão retrátil flexível da Desmodus, com cordão para o pulso.'
+  },
+  {
+    id: 'isca-lamazon', nome: 'Isca Lamazon', preco: null,
+    categoria: 'pesca', pagina: 'isca-lamazon.html',
+    imagens: ['iscas 2.jpeg', 'iscas 1.jpeg', 'iscas 3.jpeg'],
+    descricao: 'Isca artificial em formato de peixe, com cores vivas e garateias.'
+  },
+  {
+    id: 'isca-soft-bait', nome: 'Isca Soft Bait', preco: null,
+    categoria: 'pesca', pagina: 'isca-soft-bait.html',
+    imagens: ['isca soft bait.jpeg'],
+    descricao: 'Pacote de iscas artificiais macias Soft Bait, da Maruri.'
+  },
+  {
+    id: 'isca-frog', nome: 'Isca Frog', preco: null,
+    categoria: 'pesca', pagina: 'isca-frog.html',
+    imagens: ['isca sapo.jpeg'],
+    descricao: 'Isca artificial em formato de sapo, com cauda de franjas.'
+  },
+  {
+    id: 'estojo-tartaruga', nome: 'Estojo Tartaruga', preco: null,
+    categoria: 'pesca', pagina: 'estojo-tartaruga.html',
+    imagens: ['estojo tartaruga 2.jpeg', 'estojo tartaruga.jpeg'],
+    descricao: 'Estojo em formato de casco de tartaruga, com divisórias para organizar iscas e acessórios de pesca.'
+  },
+  {
+    id: 'snap-pesca', nome: 'Snap de Pesca nº 2', preco: null,
+    categoria: 'pesca', pagina: 'snap-pesca.html',
+    imagens: ['snap de pesca.jpeg'],
+    descricao: 'Pacote com 10 snaps New Hooked nº 2, de 1,6 cm e resistência de 14 kg.'
+  },
+  {
+    id: 'boinha-pesca', nome: 'Boinha de Pesca nº 3', preco: null,
+    categoria: 'pesca', pagina: 'boinha-pesca.html',
+    imagens: ['boinha de pesca.jpeg'],
+    descricao: 'Boinhas de pesca Raju, tamanho nº 3.'
+  },
+  {
+    id: 'facao-tatico', nome: 'Facão Tático', preco: null,
+    categoria: 'laminas', restrito: true, pagina: 'facao-tatico.html',
+    imagens: ['facão tático.jpeg'],
+    descricao: 'Facão com serra no dorso, ponta afilada e cabo envolto em corda, para mato e acampamento.'
+  },
+  {
+    id: 'cobertor-termico', nome: 'Cobertor Térmico', preco: null,
+    categoria: 'socorros', pagina: 'cobertor-termico.html',
+    imagens: ['cobertor térmico.jpeg'],
+    descricao: 'Cobertor térmico de emergência. Dobrado, ocupa pouco espaço na mochila.'
   }
 ];
 

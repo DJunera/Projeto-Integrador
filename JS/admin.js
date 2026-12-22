@@ -190,7 +190,7 @@
       <td>#${p.numero}</td><td>${dataHora(p.criado_em)}</td>
       <td><strong>${esc(p.cliente)}</strong><small>${esc(p.cidade)}, ${esc(p.uf)}</small></td>
       <td class="itens">${p.itens.map(i => `${i.quantidade}x ${esc(nomeItem(i))}`).join(', ')}</td>
-      <td class="num">${moeda(p.total)}</td><td>${selo(p.status)}</td>
+      <td class="num">${moeda(p.total)}</td><td>${selo(p.status)}${avisoPagamento(p) ? '<small class="erro">Conferir pagamento</small>' : ''}</td>
       <td><button class="link" type="button" aria-label="Abrir pedido ${p.numero}">Abrir</button></td></tr>`).join('') ||
       `<tr style="cursor:default"><td colspan="7" class="vazio">${pedidos.length ? 'Nenhum pedido com esses filtros.' : 'Nenhum pedido ainda. Assim que alguém comprar na loja, aparece aqui.'}</td></tr>`;
     $('#mais').hidden = lista.length <= limite;
@@ -200,6 +200,12 @@
   const modal = $('#detalhe');
   const cepBonito = c => c.replace(/^(\d{5})(\d{3})$/, '$1-$2');
   const endereco = p => `${p.rua}, ${p.numero_casa}${p.complemento ? ', ' + p.complemento : ''}\n${p.bairro}, ${p.cidade} - ${p.uf}\nCEP ${cepBonito(p.cep)}`;
+  function avisoPagamento(p) {
+    if (!p.pago_em) return '';
+    if (p.mp_status !== 'approved') return 'Este Pix foi devolvido ou contestado. Confira no Mercado Pago antes de enviar.';
+    if (p.status === 'cancelado') return 'O cliente pagou este pedido, mas ele está cancelado. Devolva o Pix no Mercado Pago ou mude o status.';
+    return '';
+  }
   function abrir(id) {
     const p = pedidos.find(x => x.id === id);
     if (!p) return;
@@ -209,10 +215,12 @@
     modal.innerHTML = `<div>
       <header><h2>Pedido #${p.numero}</h2><button class="link" type="button" data-fechar>Fechar</button></header>
       <dl class="ficha">
-        ${[['Data', dataHora(p.criado_em)], ['Cliente', p.cliente], ['WhatsApp', p.telefone], ['Endereço', endereco(p)],
-          ['Envio', `${p.frete_servico}, até ${window.fmt.dias(p.frete_prazo)}`], ...(p.observacao ? [['Observação', p.observacao]] : [])]
+        ${[['Data', dataHora(p.criado_em)], ['Cliente', p.cliente], ['WhatsApp', p.telefone], ...(p.email ? [['E-mail', p.email]] : []), ['Endereço', endereco(p)],
+          ['Envio', `${p.frete_servico}, até ${window.fmt.dias(p.frete_prazo)}`], ...(p.pago_em ? [['Pix', `confirmado pelo Mercado Pago em ${dataHora(p.pago_em)}`]] : []),
+          ...(p.observacao ? [['Observação', p.observacao]] : [])]
           .map(([n, v]) => `<div><dt>${n}</dt><dd>${esc(v)}</dd></div>`).join('')}
       </dl>
+      ${avisoPagamento(p) ? `<p class="erro">${avisoPagamento(p)}</p>` : ''}
       <ul>${p.itens.map(i => `<li><div><strong>${esc(nomeItem(i))}</strong>${i.quantidade} x ${moeda(i.preco_unitario)}</div>
         <strong>${moeda(i.preco_unitario * i.quantidade)}</strong></li>`).join('')}</ul>
       <p class="soma"><span>Frete (${esc(p.frete_servico)})</span><span>${moeda(p.frete_valor)}</span></p>
@@ -265,7 +273,7 @@
         const r = lista.find(x => x.id === p.id);
         if (!r) return `<tr><td>${esc(p.nome)}</td><td colspan="3">Não está no banco</td></tr>`;
         return `<tr data-id="${p.id}"><td><strong>${esc(p.nome)}</strong></td>
-          <td><input type="number" min="0.01" max="99999" step="0.01" value="${Number(r.preco).toFixed(2)}" aria-label="Preço de ${esc(p.nome)}"></td>
+          <td><input type="number" min="0.01" max="99999" step="0.01" value="${r.preco === null ? '' : Number(r.preco).toFixed(2)}" placeholder="Em breve" aria-label="Preço de ${esc(p.nome)}"></td>
           <td><input type="checkbox" ${r.disponivel ? 'checked' : ''} aria-label="${esc(p.nome)} disponível"></td>
           <td><button class="link" type="button">Salvar</button></td></tr>`;
       }).join('');
@@ -276,11 +284,11 @@
     const botao = e.target.closest('button');
     if (!botao) return;
     const tr = botao.closest('tr'), preco = tr.querySelector('[type=number]');
-    if (!preco.reportValidity() || !preco.value) return;
+    if (!preco.reportValidity()) return;
     botao.disabled = true;
     try {
       await window.api.atualizarProduto(tr.dataset.id, {
-        preco: Number(preco.value), disponivel: tr.querySelector('[type=checkbox]').checked
+        preco: preco.value === '' ? null : Number(preco.value), disponivel: tr.querySelector('[type=checkbox]').checked
       });
       botao.textContent = 'Salvo';
       $('#erro-geral').hidden = true;
@@ -288,7 +296,20 @@
   });
 
   // ---------- ajustes: Pix e frete ----------
+  const ESTADO_PIX = {
+    ligado: 'Ligada. O Mercado Pago confirma cada Pix e o pedido muda para "Pago" sozinho. A chave abaixo só é usada se o Mercado Pago falhar.',
+    teste: 'Em teste. O token é de teste: troque pelo de produção antes de vender.',
+    desligado: 'Desligada. Os clientes pagam na chave abaixo e você confere cada Pix. Para ligar, siga o README.',
+    erro: 'O Mercado Pago recusou o token ou está fora do ar. Os clientes estão pagando na chave abaixo. Confira o segredo MP_ACCESS_TOKEN.'
+  };
+  async function carregarEstadoPix() {
+    const el = $('#estado-pix');
+    el.textContent = 'Verificando...';
+    try { el.textContent = ESTADO_PIX[await window.api.estadoPix()] || 'Não foi possível verificar.'; }
+    catch (e) { if (e.sessaoExpirada) return tratarErro(e); el.textContent = 'Não foi possível verificar agora.'; }
+  }
   async function carregarAjustes() {
+    carregarEstadoPix();
     try {
       const [pix, fretes] = await Promise.all([window.api.lerPix(), window.api.listarFretes()]);
       for (const k of ['pix_chave', 'pix_nome', 'pix_cidade']) $('#form-pix')[k].value = pix[k];
@@ -332,8 +353,8 @@
       if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; // impede que o Excel execute texto de cliente como fórmula
       return `"${t.replace(/"/g, '""')}"`;
     };
-    const linhas = [['Pedido', 'Data', 'Cliente', 'Telefone', 'Endereço', 'Itens', 'Envio', 'Frete', 'Total', 'Status', 'Rastreio', 'Observação', 'Nota interna'],
-      ...filtrados().map(p => [p.numero, dataHora(p.criado_em), p.cliente, p.telefone, endereco(p).replace(/\n/g, ', '),
+    const linhas = [['Pedido', 'Data', 'Cliente', 'Telefone', 'E-mail', 'Endereço', 'Itens', 'Envio', 'Frete', 'Total', 'Status', 'Rastreio', 'Observação', 'Nota interna'],
+      ...filtrados().map(p => [p.numero, dataHora(p.criado_em), p.cliente, p.telefone, p.email, endereco(p).replace(/\n/g, ', '),
         p.itens.map(i => `${i.quantidade}x ${nomeItem(i)}`).join(' | '), p.frete_servico, Number(p.frete_valor).toFixed(2).replace('.', ','), Number(p.total).toFixed(2).replace('.', ','),
         STATUS[p.status], p.rastreio, p.observacao, p.nota_interna])];
     const url = URL.createObjectURL(new Blob(['\ufeff' + linhas.map(l => l.map(celula).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));

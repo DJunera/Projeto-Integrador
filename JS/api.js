@@ -133,6 +133,11 @@
     async consultarPedido(id) {
       return chamar('/rest/v1/rpc/consultar_pedido', { metodo: 'POST', corpo: { p_id: id } });
     },
+    // Pede o código Pix do Mercado Pago (supabase/functions/pix). Também confere se já foi pago.
+    async cobrarPix(id) { return chamar('/functions/v1/pix', { metodo: 'POST', corpo: { pedido: id } }); },
+    async estadoPix() {
+      return (await chamar('/functions/v1/pix', { metodo: 'POST', corpo: { acao: 'estado' }, autenticado: true })).estado;
+    },
     async atualizarFrete(regiao, servico, mudancas) {
       const linhas = await chamar(`/rest/v1/fretes?regiao=eq.${encodeURIComponent(regiao)}&servico=eq.${encodeURIComponent(servico)}`, {
         metodo: 'PATCH', corpo: mudancas, autenticado: true, prefer: 'return=representation'
@@ -201,7 +206,7 @@
       if (existente) return { numero: existente.numero, total: existente.total };
       const precos = Object.fromEntries((await demo.listarProdutos()).map(x => [x.id, x]));
       const itens = p.itens.map(i => {
-        if (!precos[i.produto_id]?.disponivel) throw new Error('Um dos produtos está esgotado.');
+        if (!precos[i.produto_id]?.disponivel || precos[i.produto_id].preco === null) throw new Error('Um dos produtos está esgotado.');
         return {
           ...i, nome: window.PRODUTOS.find(x => x.id === i.produto_id).nome,
           preco_unitario: precos[i.produto_id].preco
@@ -228,6 +233,8 @@
       const pix = ler(PIX, {});
       return { ...p, pix: p.status === 'novo' && pix.pix_chave ? { chave: pix.pix_chave, nome: pix.pix_nome, cidade: pix.pix_cidade } : null };
     },
+    async cobrarPix() { return { modo: 'manual' }; },
+    async estadoPix() { return 'desligado'; },
     async listarFretes() { return ler(FRETES, window.FRETES); },
     async atualizarFrete(regiao, servico, mudancas) {
       gravar(FRETES, ler(FRETES, window.FRETES).map(f => f.regiao === regiao && f.servico === servico ? { ...f, ...mudancas } : f));

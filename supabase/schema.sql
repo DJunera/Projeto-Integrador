@@ -76,6 +76,14 @@ create table if not exists public.pedido_itens (
 );
 create index if not exists pedido_itens_pedido_idx on public.pedido_itens (pedido_id);
 
+-- Pagamento automático pelo Mercado Pago e produtos sem preço ("Em breve").
+alter table public.produtos alter column preco drop not null;
+alter table public.pedidos add column if not exists email text not null default ''
+  check (char_length(email) <= 120 and (email = '' or email ~ '^[^[:space:]@]+@[^[:space:]@]+[.][^[:space:]@]+$'));
+alter table public.pedidos add column if not exists pago_em timestamptz;   -- preenchido só pela função "pix"
+alter table public.pedidos add column if not exists mp_id bigint;          -- pagamento no Mercado Pago
+alter table public.pedidos add column if not exists mp_status text not null default '';
+
 -- Quem é administrador
 create or replace function public.is_admin() returns boolean
 language sql stable security definer set search_path = ''
@@ -141,16 +149,17 @@ begin
   end if;
 
   insert into public.pedidos (id, cliente, telefone, cep, rua, numero_casa, complemento, bairro, cidade, uf,
-                              observacao, frete_servico, frete_prazo, frete_valor)
+                              email, observacao, frete_servico, frete_prazo, frete_valor)
   values (v_id, trim(p_pedido ->> 'cliente'), v_tel, p_pedido ->> 'cep', trim(p_pedido ->> 'rua'),
           trim(p_pedido ->> 'numero_casa'), coalesce(trim(p_pedido ->> 'complemento'), ''),
           trim(p_pedido ->> 'bairro'), trim(p_pedido ->> 'cidade'), upper(trim(p_pedido ->> 'uf')),
+          lower(coalesce(trim(p_pedido ->> 'email'), '')),
           coalesce(trim(p_pedido ->> 'observacao'), ''), v_frete.servico, v_frete.prazo, 0)
   returning numero into v_numero;
 
   for v_item in select value from jsonb_array_elements(p_itens) loop
     select * into v_prod from public.produtos where id = v_item ->> 'produto_id';
-    if not found or not v_prod.disponivel then
+    if not found or not v_prod.disponivel or v_prod.preco is null then
       raise exception 'Um dos produtos está esgotado.';
     end if;
     if v_prod.restrito and (p_pedido ->> 'maior_idade')::boolean is not true then
@@ -272,6 +281,22 @@ insert into public.produtos (id, nome, preco, restrito, volumoso, variacoes) val
   ('bone-tatico',       'Boné Tático',                     45.00, false, false, '{Camuflado,Caqui,Preto}'),
   ('kit-aph',           'Kit de APH Tático e Torniquete', 199.90, false, false, '{}'),
   ('push-dagger',       'Push Dagger',                     35.00, true,  false, '{}')
+on conflict (id) do nothing;
+
+-- Sem preço: aparecem como "Em breve" até o preço ser preenchido na dashboard.
+insert into public.produtos (id, nome, preco, restrito, volumoso, variacoes) values
+  ('kit-torniquete', 'Kit Torniquete', null, false, false, '{}'),
+  ('torniquete-desmodus', 'Torniquete T-APH Desmodus', null, false, false, '{}'),
+  ('spray-defesa', 'Spray de Defesa CP25', null, true, false, '{}'),
+  ('bastao-retratil', 'Bastão Retrátil', null, true, false, '{}'),
+  ('isca-lamazon', 'Isca Lamazon', null, false, false, '{}'),
+  ('isca-soft-bait', 'Isca Soft Bait', null, false, false, '{}'),
+  ('isca-frog', 'Isca Frog', null, false, false, '{}'),
+  ('estojo-tartaruga', 'Estojo Tartaruga', null, false, false, '{}'),
+  ('snap-pesca', 'Snap de Pesca nº 2', null, false, false, '{}'),
+  ('facao-tatico', 'Facão Tático', null, true, false, '{}'),
+  ('cobertor-termico', 'Cobertor Térmico', null, false, false, '{}'),
+  ('boinha-pesca', 'Boinha de Pesca nº 3', null, false, false, '{}')
 on conflict (id) do nothing;
 
 -- Fretes iniciais: simulador dos Correios em 21/12/2026, à vista, saindo de Brasília.

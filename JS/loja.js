@@ -2,7 +2,9 @@
 (function () {
   const { esc, moeda, busca: normalizar } = window.fmt;
   const raiz = document.body.dataset.raiz || '';
-  const produtos = window.PRODUTOS.map(p => ({ ...p, disponivel: true }));
+  const produtos = window.PRODUTOS.map(p => ({ ...p, disponivel: p.preco !== null }));
+  const precoTexto = p => p.preco === null ? 'Preço em breve' : moeda(p.preco);
+  const indisponivel = p => p.preco === null ? 'Em breve' : 'Esgotado';
   const porId = id => produtos.find(p => p.id === id);
   const foto = nome => raiz + 'img/' + encodeURIComponent(nome);
   const link = p => raiz + 'Produtos/' + encodeURIComponent(p.pagina);
@@ -52,14 +54,14 @@
   // ---------- vitrine ----------
   function cartao(p) {
     const acao = !p.disponivel
-      ? '<button class="botao" type="button" disabled>Esgotado</button>'
+      ? '<button class="botao" type="button" disabled>' + indisponivel(p) + '</button>'
       : p.variacoes
         ? `<a class="botao" href="${link(p)}">Escolher cor</a>`
         : `<button class="botao" type="button" data-adicionar="${p.id}" aria-label="Adicionar ${esc(p.nome)} ao carrinho">Adicionar</button>`;
     return `<article class="cartao">
       <a href="${link(p)}">
         <div class="foto"><img src="${foto(p.imagens[0])}" loading="lazy" alt=""></div>
-        <div class="dados"><h3>${esc(p.nome)}</h3><p class="preco">${moeda(p.preco)}</p></div>
+        <div class="dados"><h3>${esc(p.nome)}</h3><p class="preco">${precoTexto(p)}</p></div>
       </a>${acao}</article>`;
   }
 
@@ -104,12 +106,12 @@
         </div>
         <div>
           <h1>${esc(p.nome)}</h1>
-          <p class="preco">${moeda(p.preco)}</p>
+          <p class="preco">${precoTexto(p)}</p>
           <p>${esc(p.descricao)}</p>
           <div class="compra">
             ${p.variacoes ? `<label>Cor
               <select id="variacao">${p.variacoes.map((v, i) => `<option ${i === fotoAtual ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>` : ''}
-            <button class="botao" type="button" data-adicionar="${p.id}" ${p.disponivel ? '' : 'disabled'}>${p.disponivel ? 'Adicionar ao carrinho' : 'Esgotado'}</button>
+            <button class="botao" type="button" data-adicionar="${p.id}" ${p.disponivel ? '' : 'disabled'}>${p.disponivel ? 'Adicionar ao carrinho' : indisponivel(p)}</button>
             <a class="botao claro" target="_blank" rel="noopener" href="${whatsapp(`Olá! Tenho uma dúvida sobre: ${p.nome}.`)}">Tirar dúvida no WhatsApp</a>
           </div>
           ${p.restrito ? '<p class="nota" style="margin-top:18px">Venda somente para maiores de 18 anos.</p>' : ''}
@@ -199,6 +201,7 @@
         <form id="form-pedido">
           <label>Nome<input name="cliente" autocomplete="name" required minlength="2" maxlength="80"></label>
           <label>WhatsApp com DDD<input name="telefone" type="tel" inputmode="tel" autocomplete="tel-national" placeholder="(61) 99999-9999" required maxlength="20"></label>
+          <label>E-mail<input name="email" type="email" autocomplete="email" required maxlength="120"></label>
           <label>CEP<input name="cep" inputmode="numeric" autocomplete="postal-code" placeholder="00000-000" required maxlength="9"></label>
           <p class="nota" id="aviso-cep" role="status" hidden></p>
           <label>Rua<input name="rua" autocomplete="address-line1" required minlength="2" maxlength="120"></label>
@@ -213,9 +216,9 @@
           </div>
           <fieldset><legend>Frete</legend><div id="fretes"><p class="nota">Digite o CEP para ver as opções.</p></div></fieldset>
           <label>Observação (opcional)<textarea name="observacao" rows="2" maxlength="500"></textarea></label>
-          ${restrito ? '<label class="marcar"><input type="checkbox" name="maior" required><span>Tenho 18 anos ou mais (o carrinho contém lâminas).</span></label>' : ''}
+          ${restrito ? '<label class="marcar"><input type="checkbox" name="maior" required><span>Tenho 18 anos ou mais (o carrinho tem itens restritos).</span></label>' : ''}
           <p class="total"><span>Total</span><span id="total-final">${moeda(somar())}</span></p>
-          <p class="nota">Pagamento por Pix, na próxima tela. Usamos seus dados apenas para atender este pedido.</p>
+          <p class="nota">Pagamento por Pix, na próxima tela. Usamos seus dados apenas para atender este pedido; o e-mail é enviado ao Mercado Pago para gerar o Pix.</p>
           <p class="erro" role="alert" hidden></p>
           <button class="botao" type="submit">Fazer pedido</button>
           <button class="link" type="button" data-voltar>Voltar ao carrinho</button>
@@ -315,7 +318,7 @@
     const id = idPedido ??= window.api.novoId();
     try {
       await window.api.criarPedido({
-        id, cliente: f.cliente, telefone, cep, rua: f.rua, numero_casa: f.numero_casa, complemento: f.complemento,
+        id, cliente: f.cliente, telefone, email: f.email, cep, rua: f.rua, numero_casa: f.numero_casa, complemento: f.complemento,
         bairro: f.bairro, cidade: f.cidade, uf: f.uf.toUpperCase(), observacao: f.observacao,
         maior_idade: f.maior === 'on', frete_servico: f.frete, total_esperado: totalFinal(form), itens: itensPedido()
       });
@@ -341,7 +344,7 @@
   window.api.listarProdutos().then(lista => {
     for (const r of lista) {
       const p = porId(r.id);
-      if (p) { p.preco = Number(r.preco); p.disponivel = r.disponivel; }
+      if (p) { p.preco = r.preco === null ? null : Number(r.preco); p.disponivel = r.disponivel && p.preco !== null; }
     }
     desenharVitrine();
     desenharProduto();

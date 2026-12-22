@@ -7,6 +7,7 @@
   const ajuda = numero => `https://wa.me/${window.CONFIG.whatsapp}?text=${encodeURIComponent(`Olá! Preciso de ajuda com o pedido nº ${numero}.`)}`;
   const nomeStatus = s => s === 'cancelado' ? 'Cancelado' : ETAPAS.find(e => e[0] === s)?.[1] || s;
   let atual = '', desenhado = '';
+  let cobranca = null, cobradoEm = 0; // resposta do Mercado Pago para o pedido aberto
 
   // Código "copia e cola" do Pix (padrão EMV do Banco Central), já com o valor do pedido.
   function codigoPix(pix, valor, numero) {
@@ -26,18 +27,24 @@
 
   function pagamento(p) {
     if (p.status !== 'novo') return '';
-    if (!p.pix) {
+    if (cobranca?.modo === 'conferir') {
+      return `<section class="caixa"><h2>Pagamento em conferência</h2>
+        <p>Recebemos um pagamento com valor diferente do pedido. Não pague de novo: fale com a gente pelo WhatsApp.</p></section>`;
+    }
+    const automatico = cobranca?.modo === 'automatico';
+    if (!automatico && !p.pix) {
       return `<section class="caixa"><h2>Pagamento</h2>
         <p>Recebemos seu pedido. Os dados do Pix aparecerão nesta página em breve.</p></section>`;
     }
-    const codigo = codigoPix(p.pix, p.total, p.numero);
+    const codigo = automatico ? cobranca.codigo : codigoPix(p.pix, p.total, p.numero);
     const qr = qrcode(0, 'M'); qr.addData(codigo); qr.make();
     return `<section class="caixa"><h2>Pague ${moeda(p.total)} com Pix</h2>
       <div class="qr" role="img" aria-label="QR Code do Pix">${qr.createSvgTag({ cellSize: 4, margin: 8, scalable: true })}</div>
       <label class="so-leitor" for="copia">Código Pix copia e cola</label>
       <textarea id="copia" class="copia" rows="3" readonly>${esc(codigo)}</textarea>
       <button class="botao" type="button" data-copiar="#copia">Copiar código Pix</button>
-      <p class="nota">Recebedor: ${esc(p.pix.nome || 'confira no app do banco')}. Conferimos o pagamento manualmente e atualizamos o status aqui.</p></section>`;
+      <p class="nota">${automatico ? 'O pagamento é confirmado automaticamente. Depois de pagar, aguarde nesta página: o status muda sozinho.'
+        : `Recebedor: ${esc(p.pix.nome || 'confira no app do banco')}. Conferimos o pagamento manualmente e atualizamos o status aqui.`}</p></section>`;
   }
 
   function desenhar(p) {
@@ -62,8 +69,19 @@
 
   async function mostrarPedido(id, silencioso) {
     try {
-      const p = await window.api.consultarPedido(id);
+      let p = await window.api.consultarPedido(id);
       if (atual !== id) return;
+      // Pede a cobrança ao abrir e confere a cada minuto, caso o aviso do Mercado Pago atrase.
+      if (p?.status === 'novo' && Date.now() - cobradoEm > 60000) {
+        cobradoEm = Date.now();
+        try {
+          const resposta = await window.api.cobrarPix(id);
+          if (atual !== id) return;
+          cobranca = resposta;
+          if (cobranca.modo === 'encerrado') p = await window.api.consultarPedido(id);
+        } catch (e) { console.warn('Pix automático indisponível:', e.message); } // segue com a chave Pix da loja
+        if (atual !== id) return;
+      }
       if (p) return desenhar(p);
       alvo.innerHTML = '<h1>Pedido não encontrado</h1><p>Confira se o link está completo.</p><p><a href="pedido.html">Ver meus pedidos</a></p>';
     } catch (e) {
@@ -88,7 +106,7 @@
   function abrir() {
     const codigo = location.hash.slice(1);
     atual = /^[0-9a-f-]{36}$/i.test(codigo) ? codigo : '';
-    desenhado = '';
+    desenhado = ''; cobranca = null; cobradoEm = 0;
     alvo.innerHTML = '<p role="status">Carregando...</p>';
     if (atual) mostrarPedido(atual); else mostrarLista();
   }
@@ -103,6 +121,6 @@
     } catch { if (campo) campo.select(); b.textContent = campo ? 'Selecionado: use Ctrl+C' : 'Não foi possível copiar'; }
   });
   addEventListener('hashchange', abrir);
-  setInterval(() => { if (atual && !document.hidden) mostrarPedido(atual, true); }, 60000);
+  setInterval(() => { if (atual && !document.hidden) mostrarPedido(atual, true); }, 10000);
   abrir();
 })();

@@ -260,6 +260,7 @@ Esta versão substitui a estrutura descrita acima (`componentes/`, `ComponentesJ
 | `JS/loja.js`, `JS/pedido.js`, `JS/admin.js` | Funcionamento da loja, do pedido e da dashboard |
 | `JS/vendor/qrcode.js` | Gerador de QR Code (Kazuhiko Arase, licença MIT) |
 | `supabase/schema.sql` | Tabelas e regras de acesso do banco |
+| `supabase/functions/pix/index.ts` | Cobrança Pix pelo Mercado Pago e confirmação automática |
 
 Sem o Supabase, o site roda em **modo demonstração**: os pedidos ficam só no navegador de quem comprou e **não chegam à loja**. Não publique nesse modo para clientes reais.
 
@@ -283,13 +284,28 @@ O site já está ligado ao projeto `clube-da-sobrevivencia` no Supabase. Os pass
 
 O preço cobrado sempre vem do banco. Depois de ligar o Supabase, altere preços na aba **Produtos** da dashboard.
 
+## Confirmação automática do Pix
+
+A função `pix` cria uma cobrança no Mercado Pago para cada pedido e muda o status para **Pago** quando o dinheiro cai. Sem o token abaixo, a loja continua usando a chave Pix manual.
+
+1. Na conta do Mercado Pago que vai receber, cadastre uma chave Pix.
+2. Em https://www.mercadopago.com.br/developers/panel/app, crie uma aplicação e copie o **Access Token** de produção.
+3. No Supabase, abra **Edge Functions > Secrets** e crie o segredo `MP_ACCESS_TOKEN` com esse valor. Nunca coloque o token no site ou no GitHub.
+4. Na dashboard, abra **Pix e frete** e confira se aparece "Ligada".
+
+O endereço de aviso vai junto com cada cobrança; não é preciso configurar webhook. Cada código Pix vale 24 horas e é renovado quando o cliente reabre o pedido. Para publicar a função em outro projeto, desligue a opção *Verify JWT*.
+
+## Produtos sem preço
+
+Produtos com preço vazio aparecem como **Em breve** e não podem ser comprados. Preencha o preço na aba **Produtos** da dashboard para começar a vender.
+
 ## Fluxo de uma venda
 
 1. O cliente informa o endereço, escolhe o frete e faz o pedido. O pedido aparece na dashboard como **Aguardando Pix**.
-2. Ele paga pelo QR Code ou copia e cola. Confira o valor no app do banco e mude para **Pago**.
+2. Ele paga pelo QR Code ou copia e cola. Com o Mercado Pago ligado, o status muda para **Pago** sozinho; sem ele, confira o valor no app do banco e mude você.
 3. Use **Copiar endereço para a etiqueta**, poste o pacote, informe o rastreio e mude para **Enviado**.
 4. O cliente acompanha tudo em **Meus pedidos**. O WhatsApp fica só para ajuda.
 
-O site não confirma o Pix sozinho nem envia aviso de venda nova: abra a dashboard para ver os pedidos.
+O site não envia aviso de venda nova: abra a dashboard para ver os pedidos.
 
 Os fretes vieram do simulador dos Correios em 21/12/2026, saindo de Brasília, com uma cidade de referência por região. Revise os valores na aba **Pix e frete**.

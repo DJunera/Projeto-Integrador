@@ -87,7 +87,7 @@
 
       <section id="aba-produtos" hidden>
         <div class="linha-titulo"><h1>Produtos</h1></div>
-        <p class="nota">Preço e disponibilidade mudam na loja assim que você salva. Pedidos já feitos mantêm o preço antigo.</p>
+        <p class="nota">Preço e disponibilidade mudam na loja assim que você salva. Sem preço, o produto aparece como "Em breve" e não pode ser comprado. Pedidos já feitos mantêm o preço antigo.</p>
         <div class="rolagem">
           <table>
             <thead><tr><th>Produto</th><th>Preço (R$)</th><th>Disponível</th><th><span class="so-leitor">Ações</span></th></tr></thead>
@@ -98,8 +98,10 @@
 
       <section id="aba-ajustes" hidden>
         <div class="linha-titulo"><h1>Pix e frete</h1></div>
+        <h2>Confirmação automática</h2>
+        <p id="estado-pix" class="nota" role="status" style="margin-bottom:28px"></p>
         <form id="form-pix" class="form-pix">
-          <h2>Pix</h2>
+          <h2>Chave Pix manual</h2>
           <p class="nota">Os clientes veem estes dados para pagar o pedido. Confira a chave com atenção: o dinheiro vai para ela. Telefone deve começar com +55.</p>
           <label>Chave Pix<input name="pix_chave" maxlength="77" autocomplete="off"></label>
           <label>Nome do recebedor<input name="pix_nome" maxlength="25" autocomplete="off"></label>
