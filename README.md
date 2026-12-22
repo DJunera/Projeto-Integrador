@@ -242,3 +242,39 @@ Layout limpo e funcional, mas ainda com espaço para refinamento visual.
 •	Adicionar indicadores no carrossel.
 •	Modularizar mais elementos (como cards de produto).
 •	Otimizar imagens em formatos mais leves.
+
+________________________________________
+
+# Versão 2: carrinho, pedidos e dashboard
+
+Esta versão substitui a estrutura descrita acima (`componentes/`, `ComponentesJS/` e `script.js`).
+
+| Arquivo | Função |
+|---|---|
+| `index.html`, `Produtos/*.html` | Loja e páginas de produto |
+| `admin.html` | Dashboard de compras |
+| `JS/config.js` | Dados do Supabase e número do WhatsApp |
+| `JS/produtos.js` | Catálogo (nome, fotos, descrição) |
+| `JS/api.js` | Leitura e gravação de pedidos |
+| `JS/loja.js`, `JS/admin.js` | Funcionamento da loja e da dashboard |
+| `supabase/schema.sql` | Tabelas e regras de acesso do banco |
+
+Sem o Supabase, o site roda em **modo demonstração**: o cliente ainda consegue enviar o pedido pelo WhatsApp, mas a dashboard só mostra pedidos feitos no mesmo navegador.
+
+## Como ligar a dashboard aos pedidos reais
+
+1. Crie uma conta e um projeto em https://supabase.com.
+2. No projeto, abra **SQL Editor**, cole todo o conteúdo de `supabase/schema.sql` e clique em **Run**.
+3. Em **Authentication > Users**, clique em **Add user** e crie seu usuário com e-mail e uma senha forte.
+4. Volte ao **SQL Editor** e rode, com o seu e-mail:
+
+   ```sql
+   insert into public.administradores select id from auth.users where email = 'SEU-EMAIL';
+   ```
+
+5. Em **Authentication**, desative o cadastro de novos usuários (a loja não usa contas de cliente).
+6. Copie a **URL do projeto** e a **chave pública** (*publishable* ou *anon*) para `JS/config.js`.
+   Nunca use a chave *secret* / *service_role*: esse arquivo é público.
+7. Publique o site e entre em `admin.html` com o usuário criado.
+
+O preço cobrado sempre vem do banco. Depois de ligar o Supabase, altere preços na aba **Produtos** da dashboard.

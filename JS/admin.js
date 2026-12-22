@@ -1,0 +1,329 @@
+// Dashboard de compras. Os dados vêm de window.api (Supabase ou demonstração).
+(function () {
+  const { esc, moeda, dataHora, busca: normalizar } = window.fmt;
+  const $ = s => document.querySelector(s);
+  const STATUS = { novo: 'Novo', confirmado: 'Confirmado', enviado: 'Enviado', entregue: 'Entregue', cancelado: 'Cancelado' };
+  const VENDIDO = ['confirmado', 'enviado', 'entregue']; // só conta como venda depois de confirmado
+  const POR_PAGINA = 50;
+
+  let pedidos = [], limite = POR_PAGINA, maiorNumero = null, aberto = null;
+  const tituloPagina = document.title;
+
+  // ---------- acesso ----------
+  function mostrarLogin(texto) {
+    pedidos = []; maiorNumero = null; aberto = null;
+    $('#detalhe').close();
+    $('#lista').innerHTML = ''; // não deixa dados de clientes na tela
+    $('#painel').hidden = true;
+    $('#login').hidden = false;
+    const erro = $('#form-login .erro');
+    erro.hidden = !texto; erro.textContent = texto || '';
+  }
+
+  function tratarErro(e) {
+    if (e.sessaoExpirada) return mostrarLogin(e.message);
+    const el = $('#erro-geral');
+    el.textContent = e.message; el.hidden = false;
+  }
+
+  $('#form-login').addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target, botao = form.querySelector('button'), erro = form.querySelector('.erro');
+    botao.disabled = true; erro.hidden = true;
+    try {
+      await window.api.entrar(form.email.value.trim(), form.senha.value);
+      form.reset();
+      await iniciar();
+    } catch (falha) {
+      erro.textContent = /invalid login/i.test(falha.message) ? 'E-mail ou senha incorretos.' : falha.message;
+      erro.hidden = false;
+    } finally { botao.disabled = false; }
+  });
+  $('#sair').addEventListener('click', async () => { await window.api.sair(); mostrarLogin(); });
+
+  // ---------- dados ----------
+  async function carregar() {
+    const botao = $('#atualizar');
+    botao.disabled = true;
+    try {
+      pedidos = await window.api.listarPedidos();
+      $('#erro-geral').hidden = true;
+      const topo = pedidos[0]?.numero || 0;
+      const novos = maiorNumero === null ? 0 : pedidos.filter(p => p.numero > maiorNumero).length;
+      if (novos && document.hidden) document.title = `(${novos}) Novo pedido | Dashboard`;
+      if (!document.hidden || maiorNumero === null) maiorNumero = topo;
+      desenhar();
+    } catch (e) { tratarErro(e); } finally { botao.disabled = false; }
+  }
+  document.addEventListener('visibilitychange', () => {
+    if (document.hidden) return;
+    document.title = tituloPagina;
+    maiorNumero = pedidos[0]?.numero || 0;
+  });
+
+  function doPeriodo() {
+    const dias = Number($('#periodo').value);
+    if (!dias) return pedidos;
+    const inicio = new Date(); inicio.setHours(0, 0, 0, 0); inicio.setDate(inicio.getDate() - dias + 1);
+    return pedidos.filter(p => new Date(p.criado_em) >= inicio);
+  }
+  function filtrados() {
+    const termo = normalizar($('#busca').value.trim()), status = $('#filtro-status').value;
+    const digitos = /^[\d\s()+-]+$/.test(termo) ? termo.replace(/\D/g, '') : '';
+    return doPeriodo().filter(p => (!status || p.status === status) && (!termo ||
+      normalizar([p.cliente, p.local, `#${p.numero}`, p.numero, ...p.itens.map(i => i.nome)].join(' ')).includes(termo) ||
+      (digitos && p.telefone.includes(digitos))));
+  }
+  const soma = lista => lista.reduce((s, p) => s + Math.round(p.total * 100), 0) / 100;
+  const plural = (n, um, varios) => `${n} ${n === 1 ? um : varios}`;
+  const nomeItem = i => i.nome + (i.variacao ? ` (${i.variacao})` : '');
+  const selo = s => `<span class="status ${esc(s)}">${esc(STATUS[s] || s)}</span>`;
+
+  // ---------- desenho ----------
+  function desenhar() {
+    const lista = doPeriodo();
+    const vendidos = lista.filter(p => VENDIDO.includes(p.status));
+    const novos = lista.filter(p => p.status === 'novo');
+    const cancelados = lista.filter(p => p.status === 'cancelado').length;
+    $('#indicadores').innerHTML = [
+      ['Vendas confirmadas', moeda(soma(vendidos)), plural(vendidos.length, 'pedido', 'pedidos')],
+      ['Aguardando confirmação', moeda(soma(novos)), plural(novos.length, 'pedido novo', 'pedidos novos')],
+      ['Valor médio por venda', vendidos.length ? moeda(soma(vendidos) / vendidos.length) : '–', 'sem frete'],
+      ['Pedidos recebidos', lista.length, plural(cancelados, 'cancelado', 'cancelados')]
+    ].map(([n, v, x]) => `<div><dt>${n}</dt><dd class="valor">${v}</dd><dd class="extra">${x}</dd></div>`).join('');
+    desenharVendas(vendidos);
+    desenharProdutosVendidos(vendidos);
+    desenharLista();
+  }
+
+  function faixasDeTempo(vendidos) {
+    const dias = Number($('#periodo').value);
+    const hoje = new Date(); hoje.setHours(0, 0, 0, 0);
+    const curta = d => d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' });
+    const faixas = [];
+    if (dias) {
+      const passo = dias > 31 ? 7 : 1;
+      let fim = new Date(hoje); fim.setDate(fim.getDate() + 1);
+      const limiteInicio = new Date(hoje); limiteInicio.setDate(limiteInicio.getDate() - dias + 1);
+      while (fim > limiteInicio) {
+        const inicio = new Date(fim); inicio.setDate(inicio.getDate() - passo);
+        if (inicio < limiteInicio) inicio.setTime(limiteInicio.getTime());
+        const ultimo = new Date(fim); ultimo.setDate(ultimo.getDate() - 1);
+        faixas.unshift({ inicio, fim, rotulo: curta(inicio), nome: passo === 1 ? curta(inicio) : `${curta(inicio)} a ${curta(ultimo)}` });
+        fim = inicio;
+      }
+      return { faixas, unidade: passo === 1 ? 'dia' : 'semana' };
+    }
+    const primeiro = vendidos.reduce((m, p) => Math.min(m, new Date(p.criado_em)), hoje.getTime());
+    const mes = new Date(primeiro); mes.setDate(1); mes.setHours(0, 0, 0, 0);
+    while (mes <= hoje) {
+      const inicio = new Date(mes); mes.setMonth(mes.getMonth() + 1);
+      const rotulo = inicio.toLocaleDateString('pt-BR', { month: '2-digit', year: '2-digit' });
+      faixas.push({ inicio, fim: new Date(mes), rotulo, nome: rotulo });
+    }
+    return { faixas, unidade: 'mês' };
+  }
+
+  function desenharVendas(vendidos) {
+    const { faixas, unidade } = faixasDeTempo(vendidos);
+    $('#titulo-vendas').textContent = `Vendas confirmadas por ${unidade} (R$)`;
+    if (!vendidos.length) {
+      $('#grafico-vendas').innerHTML = '<p class="nota">Nenhuma venda confirmada neste período. Ao mudar um pedido para "Confirmado", ele entra aqui.</p>';
+      return;
+    }
+    for (const f of faixas) {
+      const dentro = vendidos.filter(p => { const d = new Date(p.criado_em); return d >= f.inicio && d < f.fim; });
+      f.valor = soma(dentro); f.qtd = dentro.length;
+    }
+    const maior = Math.max(...faixas.map(f => f.valor));
+    const base = 10 ** Math.floor(Math.log10(maior / 2));
+    const passo = [1, 2, 2.5, 5, 10].map(m => m * base).find(m => m * 2 >= maior);
+    const teto = passo * 2;
+    const L = 640, A = 230, esq = 62, pe = 26, topo = 12;
+    const largura = (L - esq) / faixas.length, barra = Math.min(24, Math.max(2, largura - 2));
+    const y = v => topo + (A - topo - pe) * (1 - v / teto);
+    const cada = Math.ceil(faixas.length / 8);
+    $('#grafico-vendas').innerHTML = `<svg viewBox="0 0 ${L} ${A}" role="group" aria-label="Gráfico de vendas confirmadas por ${unidade}">
+      ${[0, passo, teto].map(v => `<line x1="${esq}" x2="${L}" y1="${y(v)}" y2="${y(v)}" stroke="#eadfc2"/>
+        <text x="${esq - 8}" y="${y(v) + 4}" text-anchor="end">${v.toLocaleString('pt-BR', { maximumFractionDigits: 1 })}</text>`).join('')}
+      ${faixas.map((f, i) => {
+        const x = esq + i * largura + (largura - barra) / 2, h = y(0) - y(f.valor), r = Math.min(4, h, barra / 2);
+        const texto = `${f.nome}\n${moeda(f.valor)}\n${plural(f.qtd, 'pedido', 'pedidos')}`;
+        return `<g class="coluna" ${f.valor ? 'tabindex="0" role="img"' : ''} aria-label="${esc(texto)}" data-dica="${esc(texto)}">
+          <rect x="${esq + i * largura}" y="${topo}" width="${largura}" height="${A - topo - pe}" fill="transparent"/>
+          ${f.valor ? `<path class="barra" d="M${x} ${y(0)}v${-(h - r)}q0 ${-r} ${r} ${-r}h${barra - 2 * r}q${r} 0 ${r} ${r}v${h - r}z"/>` : ''}
+          ${i % cada === 0 ? `<text x="${esq + (i + .5) * largura}" y="${A - 6}" text-anchor="middle">${f.rotulo}</text>` : ''}</g>`;
+      }).join('')}</svg>`;
+  }
+
+  const dica = $('#dica');
+  function mostrarDica(alvo) {
+    const g = alvo.closest?.('[data-dica]');
+    dica.hidden = !g;
+    if (!g) return;
+    dica.textContent = g.dataset.dica;
+    const r = g.getBoundingClientRect();
+    dica.style.left = Math.max(8, Math.min(innerWidth - dica.offsetWidth - 8, r.left + r.width / 2 - dica.offsetWidth / 2)) + 'px';
+    dica.style.top = Math.max(8, r.top - dica.offsetHeight + 8) + 'px';
+  }
+  document.addEventListener('pointerover', e => mostrarDica(e.target));
+  $('#grafico-vendas').addEventListener('focusin', e => mostrarDica(e.target));
+  $('#grafico-vendas').addEventListener('focusout', () => { dica.hidden = true; });
+  addEventListener('scroll', () => { dica.hidden = true; }, { passive: true });
+
+  function desenharProdutosVendidos(vendidos) {
+    const contagem = new Map();
+    for (const p of vendidos) for (const i of p.itens) {
+      const atual = contagem.get(i.produto_id) || { nome: i.nome, qtd: 0 };
+      atual.qtd += i.quantidade; contagem.set(i.produto_id, atual);
+    }
+    const lista = [...contagem.values()].sort((a, b) => b.qtd - a.qtd).slice(0, 6);
+    $('#grafico-produtos').innerHTML = lista.map(x => `<div class="linha-produto">
+      <span>${esc(x.nome)}</span><b>${x.qtd}</b><i style="width:${x.qtd / lista[0].qtd * 100}%"></i></div>`).join('') ||
+      '<p class="nota">Nenhuma venda confirmada neste período.</p>';
+  }
+
+  function desenharLista() {
+    const lista = filtrados();
+    $('#resumo-lista').textContent = `${plural(lista.length, 'pedido', 'pedidos')} na lista, somando ${moeda(soma(lista))}`;
+    $('#lista').innerHTML = lista.slice(0, limite).map(p => `<tr data-id="${esc(p.id)}">
+      <td>#${p.numero}</td><td>${dataHora(p.criado_em)}</td>
+      <td><strong>${esc(p.cliente)}</strong><small>${esc(p.local)}</small></td>
+      <td class="itens">${p.itens.map(i => `${i.quantidade}x ${esc(nomeItem(i))}`).join(', ')}</td>
+      <td class="num">${moeda(p.total)}</td><td>${selo(p.status)}</td>
+      <td><button class="link" type="button" aria-label="Abrir pedido ${p.numero}">Abrir</button></td></tr>`).join('') ||
+      `<tr style="cursor:default"><td colspan="7" class="vazio">${pedidos.length ? 'Nenhum pedido com esses filtros.' : 'Nenhum pedido ainda. Assim que alguém comprar na loja, aparece aqui.'}</td></tr>`;
+    $('#mais').hidden = lista.length <= limite;
+  }
+
+  // ---------- detalhe do pedido ----------
+  const modal = $('#detalhe');
+  function abrir(id) {
+    const p = pedidos.find(x => x.id === id);
+    if (!p) return;
+    aberto = p;
+    const telefone = p.telefone.length > 11 ? p.telefone : '55' + p.telefone;
+    const texto = encodeURIComponent(`Olá, ${p.cliente}! Aqui é do Clube da Sobrevivência, sobre o seu pedido nº ${p.numero}.`);
+    modal.innerHTML = `<div>
+      <header><h2>Pedido #${p.numero}</h2><button class="link" type="button" data-fechar>Fechar</button></header>
+      <dl class="ficha">
+        ${[['Data', dataHora(p.criado_em)], ['Cliente', p.cliente], ['WhatsApp', p.telefone], ['Entrega', p.local],
+          ['Pagamento', p.pagamento], ...(p.observacao ? [['Observação', p.observacao]] : [])]
+          .map(([n, v]) => `<div><dt>${n}</dt><dd>${esc(v)}</dd></div>`).join('')}
+      </dl>
+      <ul>${p.itens.map(i => `<li><div><strong>${esc(nomeItem(i))}</strong>${i.quantidade} x ${moeda(i.preco_unitario)}</div>
+        <strong>${moeda(i.preco_unitario * i.quantidade)}</strong></li>`).join('')}</ul>
+      <p class="total"><span>Total</span><span>${moeda(p.total)}</span></p>
+      <a class="botao claro" target="_blank" rel="noopener" href="https://wa.me/${encodeURIComponent(telefone)}?text=${texto}">Chamar no WhatsApp</a>
+      <form>
+        <label>Status<select name="status">${Object.entries(STATUS).map(([v, n]) => `<option value="${v}" ${v === p.status ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <label>Nota interna (o cliente não vê)<textarea name="nota" rows="3" maxlength="1000">${esc(p.nota_interna)}</textarea></label>
+        <p class="erro" role="alert" hidden></p>
+        <button class="botao" type="submit">Salvar</button>
+      </form></div>`;
+    modal.showModal();
+  }
+  $('#lista').addEventListener('click', e => { const tr = e.target.closest('tr[data-id]'); if (tr) abrir(tr.dataset.id); });
+  modal.addEventListener('click', e => { if (e.target === modal || e.target.closest('[data-fechar]')) modal.close(); });
+  modal.addEventListener('close', () => { modal.innerHTML = ''; aberto = null; });
+  modal.addEventListener('submit', async e => {
+    e.preventDefault();
+    const form = e.target, botao = form.querySelector('[type=submit]'), erro = form.querySelector('.erro');
+    botao.disabled = true; erro.hidden = true;
+    try {
+      await window.api.atualizarPedido(aberto.id, { status: form.status.value, nota_interna: form.nota.value });
+      modal.close();
+      await carregar();
+    } catch (falha) {
+      if (falha.sessaoExpirada) return tratarErro(falha);
+      erro.textContent = falha.message; erro.hidden = false; botao.disabled = false;
+    }
+  });
+
+  // ---------- produtos ----------
+  async function carregarProdutos() {
+    try {
+      const lista = await window.api.listarProdutos();
+      $('#lista-produtos').innerHTML = window.PRODUTOS.map(p => {
+        const r = lista.find(x => x.id === p.id);
+        if (!r) return `<tr><td>${esc(p.nome)}</td><td colspan="3">Não está no banco</td></tr>`;
+        return `<tr data-id="${p.id}"><td><strong>${esc(p.nome)}</strong></td>
+          <td><input type="number" min="0.01" max="99999" step="0.01" value="${Number(r.preco).toFixed(2)}" aria-label="Preço de ${esc(p.nome)}"></td>
+          <td><input type="checkbox" ${r.disponivel ? 'checked' : ''} aria-label="${esc(p.nome)} disponível"></td>
+          <td><button class="link" type="button">Salvar</button></td></tr>`;
+      }).join('');
+    } catch (e) { tratarErro(e); }
+  }
+  $('#lista-produtos').addEventListener('input', e => { e.target.closest('tr').querySelector('button').textContent = 'Salvar'; });
+  $('#lista-produtos').addEventListener('click', async e => {
+    const botao = e.target.closest('button');
+    if (!botao) return;
+    const tr = botao.closest('tr'), preco = tr.querySelector('[type=number]');
+    if (!preco.reportValidity() || !preco.value) return;
+    botao.disabled = true;
+    try {
+      await window.api.atualizarProduto(tr.dataset.id, {
+        preco: Number(preco.value), disponivel: tr.querySelector('[type=checkbox]').checked
+      });
+      botao.textContent = 'Salvo';
+      $('#erro-geral').hidden = true;
+    } catch (falha) { tratarErro(falha); } finally { botao.disabled = false; }
+  });
+
+  // ---------- CSV ----------
+  $('#exportar').addEventListener('click', () => {
+    const celula = v => {
+      let t = String(v ?? '');
+      if (/^[=+\-@\t\r]/.test(t)) t = "'" + t; // impede que o Excel execute texto de cliente como fórmula
+      return `"${t.replace(/"/g, '""')}"`;
+    };
+    const linhas = [['Pedido', 'Data', 'Cliente', 'Telefone', 'Entrega', 'Pagamento', 'Itens', 'Total', 'Status', 'Observação', 'Nota interna'],
+      ...filtrados().map(p => [p.numero, dataHora(p.criado_em), p.cliente, p.telefone, p.local, p.pagamento,
+        p.itens.map(i => `${i.quantidade}x ${nomeItem(i)}`).join(' | '), Number(p.total).toFixed(2).replace('.', ','),
+        STATUS[p.status], p.observacao, p.nota_interna])];
+    const url = URL.createObjectURL(new Blob(['\ufeff' + linhas.map(l => l.map(celula).join(';')).join('\r\n')], { type: 'text/csv;charset=utf-8' }));
+    const a = document.createElement('a');
+    const h = new Date();
+    a.href = url;
+    a.download = `pedidos-${h.getFullYear()}-${String(h.getMonth() + 1).padStart(2, '0')}-${String(h.getDate()).padStart(2, '0')}.csv`;
+    a.click();
+    setTimeout(() => URL.revokeObjectURL(url), 1000);
+  });
+
+  // ---------- controles ----------
+  $('#filtro-status').innerHTML = '<option value="">Todos</option>' +
+    Object.entries(STATUS).map(([v, n]) => `<option value="${v}">${n}</option>`).join('');
+  $('#periodo').addEventListener('change', () => { limite = POR_PAGINA; desenhar(); });
+  for (const id of ['#busca', '#filtro-status']) $(id).addEventListener('input', () => { limite = POR_PAGINA; desenharLista(); });
+  $('#mais').addEventListener('click', () => { limite += POR_PAGINA; desenharLista(); });
+  $('#atualizar').addEventListener('click', () => { carregar(); if (!$('#aba-produtos').hidden) carregarProdutos(); });
+  document.querySelectorAll('[data-aba]').forEach(b => b.addEventListener('click', () => {
+    document.querySelectorAll('[data-aba]').forEach(x => x.setAttribute('aria-pressed', String(x === b)));
+    $('#aba-pedidos').hidden = b.dataset.aba !== 'pedidos';
+    $('#aba-produtos').hidden = b.dataset.aba !== 'produtos';
+    if (b.dataset.aba === 'produtos') carregarProdutos();
+  }));
+
+  function prepararDemo() {
+    $('#faixa-demo').hidden = false;
+    $('#sair').hidden = true;
+    const botao = $('#exemplos');
+    const rotular = () => { botao.textContent = pedidos.some(p => p.exemplo) ? 'Remover exemplos' : 'Carregar pedidos de exemplo'; };
+    rotular();
+    botao.onclick = async () => {
+      if (pedidos.some(p => p.exemplo)) window.api.limparExemplos(); else window.api.carregarExemplos();
+      await carregar(); rotular();
+    };
+  }
+
+  async function iniciar() {
+    $('#login').hidden = true;
+    $('#painel').hidden = false;
+    await carregar();
+    if (!window.api.online) prepararDemo();
+  }
+
+  // Busca pedidos novos a cada minuto, sem atrapalhar um pedido aberto.
+  setInterval(() => { if (!$('#painel').hidden && !modal.open) carregar(); }, 60000);
+  if (window.api.logado()) iniciar(); else mostrarLogin();
+})();

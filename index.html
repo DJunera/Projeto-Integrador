@@ -1,160 +1,85 @@
 <!DOCTYPE html>
-<html lang="pt-br">
-
+<html lang="pt-BR">
 <head>
-    <meta charset="UTF-8">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <meta name="description" content="Loja online Clube da Sobrevivência - Equipamentos para trilhas, acampamentos e aventuras ao ar livre.">
-    <meta name="keywords" content="Trilha, Acampamento, Barraca, Facas, Sobrevivencia, Aventura, Equipamentos Táticos">
-    <meta name="author" content="Dupla 12 - Marco Antônio & Davi Tavares">
-    <meta name="viewport" content="width=device-width, initial-scale=1.0">
-    <title>Clube da Sobrevivência</title>
-
-    <link rel="stylesheet" href="CSS/style.main.css">
-    <link href="https://fonts.googleapis.com/css2?family=Poppins:wght@400;500;600&display=swap" rel="stylesheet">
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Loja online Clube da Sobrevivência: equipamentos para trilhas, acampamentos e aventuras ao ar livre.">
+  <meta name="author" content="Dupla 12 - Marco Antônio & Davi Tavares">
+  <meta property="og:title" content="Clube da Sobrevivência">
+  <meta property="og:description" content="Equipamentos para quem vive a aventura.">
+  <meta property="og:image" content="https://djunera.github.io/Projeto-Integrador/img/hero.jpg">
+  <title>Clube da Sobrevivência</title>
+  <link rel="icon" href="img/Logo.png">
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap" rel="stylesheet">
+  <link rel="stylesheet" href="CSS/loja.css">
 </head>
+<body data-raiz="">
+  <a class="pular" href="#conteudo">Pular para o conteúdo</a>
+  <div id="cabecalho"></div>
 
-<body>
-
-    <!-- HEADER -->
-    <header>
-        <img src="img/Logo.png" alt="Logo Clube da Sobrevivência">
-
-        <nav>
-            <a href="#inicio">início</a>
-            <a href="#produtos">produtos</a>
-            <a href="#sobre">sobre</a>
-            <a href="#contato">contato</a>
-        </nav>
-    </header>
-
-    <!-- INÍCIO -->
-    <section id="inicio" class="inicio">
+  <main id="conteudo">
+    <section id="inicio" class="capa">
+      <div class="largura">
         <h1>Equipamentos para quem vive a aventura</h1>
+        <p>Facas, mochilas e itens de primeiros socorros para trilha, acampamento e bushcraft.</p>
+        <a class="botao" href="#produtos">Ver produtos</a>
+      </div>
     </section>
 
-    <!-- PRODUTOS -->
-    <section id="produtos" class="produtos">
-        <h2>Nossos Produtos</h2>
-
-        <div class="grid-produtos">
-
-            <a href="Produtos/canivete-tatico.html" class="produto">
-                <img src="img/canivete tatico.webp" alt="Canivete Tático">
-                <p><strong>Canivete Tático</strong><br>R$ 69,99</p>
-            </a>
-
-            <a href="Produtos/faca-xingu.html" class="produto">
-                <img src="img/faca xingu.jpg" alt="Faca Xingu">
-                <p><strong>Faca Xingu</strong><br>R$ 65,90</p>
-            </a>
-
-            <a href="Produtos/Mochila-Tatica.html" class="produto">
-                <img src="img/mochila_tatica_militar_preto_ref_900d_b4101_2_bra_2425_1_7730809d052e7bd6d444bd2ae4abe139.webp"
-                    alt="Mochila Tática">
-                <p><strong>Mochila Tática</strong><br>R$ 210,00</p>
-            </a>
-
-            <a href="Produtos/pulseira-paracord.html" class="produto">
-                <img src="img/pulseira_de_sobrevivencia_tatica_paracord_iniciador_de_fogo_ntk_action_cord_5071_1_8d4edd294f1f0f17e59f142ff84f714e.webp"
-                    alt="Pulseira Paracord">
-                <p><strong>Pulseira Paracord</strong><br>R$ 35,00</p>
-            </a>
-
-            <a href="Produtos/oculos-tático.html" class="produto">
-                <img src="img/oculos.jpg" alt="Óculos Tático">
-                <p><strong>Óculos Tático</strong><br>R$ 55,90</p>
-            </a>
-
-            <a href="Produtos/kit-de-aph.html" class="produto">
-                <img src="img/kit-aph-profissional-completo-rhino-rescue-ifak-1--3--cbu9bm1hsq.webp"
-                    alt="Kit de APH Tático e Torniquete">
-                <p><strong>Kit de APH Tático e Torniquete</strong><br>R$ 199,90</p>
-            </a>
-
-            <a href="Produtos/push-dagger.html" class="produto">
-                <img src="img/push dagger 3.jpeg" alt="Push Dagger">
-                <p><strong>Push Dagger</strong><br>R$ 25,90</p>
-            </a>
-
-        </div>
+    <section id="produtos" class="largura secao">
+      <h2>Nossos produtos</h2>
+      <div class="filtros">
+        <div id="categorias" class="categorias" role="group" aria-label="Filtrar por categoria"></div>
+        <label class="campo-busca">
+          <span class="so-leitor">Buscar produto</span>
+          <input id="busca" type="search" placeholder="Buscar produto">
+        </label>
+      </div>
+      <div id="grade" class="grade" aria-live="polite">
+        <noscript>Ative o JavaScript para ver os produtos.</noscript>
+      </div>
     </section>
 
-    <!-- SOBRE -->
-    <section id="sobre" class="sobre">
-        <div class="sobre-container">
-
-            <h2>🏕️ Sobre o Clube da Sobrevivência</h2>
-
-            <p>
-                O Clube da Sobrevivência nasceu da paixão por aventuras ao ar livre, natureza e autossuficiência.
-                Somos mais do que uma loja — somos uma comunidade de exploradores, campistas e aventureiros que acreditam
-                que estar preparado é o primeiro passo para viver grandes experiências.
-            </p>
-
-            <p>
-                Aqui, você encontra equipamentos de alta qualidade para camping, pesca, bushcraft, trilhas e
-                sobrevivência. Cada produto é cuidadosamente selecionado para garantir resistência, durabilidade e
-                desempenho real em campo.
-            </p>
-
-            <p>
-                Nossa missão é oferecer as melhores ferramentas e acessórios para que você possa explorar o mundo com
-                segurança, confiança e liberdade — seja em um acampamento com amigos, em expedições na mata ou em
-                treinamentos táticos.
-            </p>
-
-            <div class="lista">
-                <h3>🔥 O que você encontra aqui:</h3>
-                <ul>
-                    <li>Equipamentos táticos e militares</li>
-                    <li>Itens de camping e aventura</li>
-                    <li>Facas, canivetes e ferramentas multifuncionais</li>
-                    <li>Kits de sobrevivência completos</li>
-                    <li>Acessórios de pesca e bushcraft</li>
-                </ul>
-            </div>
-
-            <p class="frase-final">
-                🌲 <strong>Clube da Sobrevivência — preparado para qualquer desafio.</strong>
-            </p>
-
-        </div>
+    <section class="como">
+      <div class="largura">
+        <h2>Como comprar</h2>
+        <ol>
+          <li><h3>Monte o carrinho</h3><p>Escolha os produtos e as quantidades.</p></li>
+          <li><h3>Envie o pedido</h3><p>Informe seu nome, WhatsApp e local de entrega.</p></li>
+          <li><h3>Combine pelo WhatsApp</h3><p>Nossa equipe confirma o frete e o pagamento com você.</p></li>
+        </ol>
+      </div>
     </section>
 
-    <!-- CONTATO -->
+    <section id="sobre" class="largura secao sobre">
+      <img src="img/IMG_4795.jpg" width="701" height="438" loading="lazy" alt="Barraca montada à beira de um lago ao entardecer">
+      <div>
+        <h2>Sobre o Clube da Sobrevivência</h2>
+        <p>O Clube da Sobrevivência nasceu da paixão por aventuras ao ar livre, natureza e autossuficiência. Somos uma comunidade de exploradores, campistas e aventureiros que acreditam que estar preparado é o primeiro passo para viver grandes experiências.</p>
+        <p>Cada produto é cuidadosamente selecionado para garantir resistência, durabilidade e desempenho real em campo.</p>
+        <p>Nossa missão é oferecer as melhores ferramentas e acessórios para que você possa explorar o mundo com segurança, confiança e liberdade, seja em um acampamento com amigos, em expedições na mata ou em treinamentos táticos.</p>
+      </div>
+    </section>
+
     <section id="contato" class="contato">
-        <div class="conteudo">
-
-            <h2>Canais Oficiais de Contato</h2>
-            <p>Entre em contato com nossa equipe:</p>
-
-            <ul>
-                <li>WhatsApp:
-                    <a href="https://wa.me/+5561992513848">+55 61 99251-3848</a>
-                </li>
-
-                <li>Instagram:
-                    <a href="https://instagram.com/clubedasobrevivencia" target="_blank">@clubedasobrevivencia</a>
-                </li>
-
-                <li>Linktree:
-                    <a href="https://linktr.ee/lojaclubedasobrevivencia" target="_blank">
-                        linktr.ee/lojaclubedasobrevivencia
-                    </a>
-                </li>
-            </ul>
-
-        </div>
+      <div class="largura">
+        <h2>Fale com a gente</h2>
+        <p>Tire dúvidas sobre produtos, entrega e pagamento pelos nossos canais oficiais.</p>
+        <ul>
+          <li><a href="https://wa.me/5561992513848" target="_blank" rel="noopener"><strong>WhatsApp</strong> +55 61 99251-3848</a></li>
+          <li><a href="https://instagram.com/clubedasobrevivencia" target="_blank" rel="noopener"><strong>Instagram</strong> @clubedasobrevivencia</a></li>
+          <li><a href="https://linktr.ee/lojaclubedasobrevivencia" target="_blank" rel="noopener"><strong>Linktree</strong> lojaclubedasobrevivencia</a></li>
+        </ul>
+      </div>
     </section>
+  </main>
 
-    <!-- FOOTER -->
-    <footer>
-        © 2025 Clube da Sobrevivência — Todos os direitos reservados.
-    </footer>
-
-    <script src="JS/script.js"></script>
-
+  <div id="rodape"></div>
+  <script src="JS/config.js"></script>
+  <script src="JS/produtos.js"></script>
+  <script src="JS/api.js"></script>
+  <script src="JS/loja.js"></script>
 </body>
-
 </html>
