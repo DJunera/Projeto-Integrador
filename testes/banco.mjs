@@ -86,6 +86,48 @@ await t('visitante nao le acessos', 'anon', '', 'select * from private.acessos',
 await t('idade gravada com item restrito', 'authenticated', A, `select maior_idade_em is not null as v from public.pedidos where id='${u(21)}'`, 'true');
 await t('idade nao gravada sem item restrito', 'authenticated', A, `select maior_idade_em is not null as v from public.pedidos where id='${u(100)}'`, 'false');
 await t('id invalido nao revela o banco', 'anon', '', `select public.criar_pedido('{"id":"abc"}','[{}]')`, 'ERRO Confira os dados do pedido');
+// estoque
+await ip(''); await db.exec('delete from private.acessos');
+const qtd = async (id, v = '') => (await db.query('select quantidade q from public.estoques where produto_id=$1 and variacao=$2', [id, v])).rows[0]?.q;
+const igual = async (nome, id, esp, v) => { const r = await qtd(id, v); if (r !== esp) falhas++; console.log(r === esp ? 'ok   ' : 'FALHA', nome, r === esp ? '' : r); };
+const muda = (n, s) => as('authenticated', A, `update public.pedidos set status='${s}' where id='${u(n)}' returning status`);
+const tel = (n, x) => ({ telefone: '6197' + String(1000000 + n), ...x });
+await igual('comeca sem controle', 'pulseira-paracord', null);
+await t('visitante nao le a tabela de estoque', 'anon', '', 'select * from public.estoques', 'permission denied');
+await t('visitante nao muda estoque', 'anon', '', 'update public.estoques set quantidade=9', 'permission denied');
+await t('comum nao le estoque', 'authenticated', B, 'select * from public.estoques', '[]');
+await t('comum nao muda estoque', 'authenticated', B, 'update public.estoques set quantidade=9 returning produto_id', '[]');
+await t('visitante nao baixa estoque direto', 'anon', '', `select private.baixar_estoque('${u(1)}')`, 'permission denied');
+await t('sem controle nao aparece na loja', 'anon', '', 'select * from public.consultar_estoque()', '[]');
+await t('admin poe 3', 'authenticated', A, "update public.estoques set quantidade=3 where produto_id='pulseira-paracord' returning quantidade", '3');
+await t('admin nao poe negativo', 'authenticated', A, "update public.estoques set quantidade=-1 where produto_id='pulseira-paracord'", 'violates check');
+await db.exec("update public.estoques set quantidade=500 where produto_id='kit-aph'");
+await t('loja ve no maximo 20', 'anon', '', "select quantidade q from public.consultar_estoque() where produto_id='kit-aph'", '"q":20');
+await t('pedido com estoque', 'anon', '', ped(200, [it('pulseira-paracord', 2)], tel(200, { total_esperado: 96 })), '"total":96');
+await igual('baixou 2', 'pulseira-paracord', 1);
+await t('reenvio', 'anon', '', ped(200, [it('pulseira-paracord', 2)], tel(200, { total_esperado: 96 })), '"total":96');
+await igual('reenvio nao baixa de novo', 'pulseira-paracord', 1);
+await t('pede mais do que tem', 'anon', '', ped(201, [it('pulseira-paracord', 2)], tel(201, { total_esperado: 96 })), 'Unidades disponíveis: 1.');
+await t('soma linhas repetidas', 'anon', '', ped(201, [it('pulseira-paracord'), it('pulseira-paracord')], tel(201, { total_esperado: 96 })), 'Unidades disponíveis: 1.');
+await t('total errado', 'anon', '', ped(201, [it('pulseira-paracord')], tel(201, { total_esperado: 1 })), 'preços foram atualizados');
+await igual('pedido recusado nao baixa', 'pulseira-paracord', 1);
+await t('leva a ultima', 'anon', '', ped(202, [it('pulseira-paracord')], tel(202, { total_esperado: 61 })), '"total":61');
+await t('esgotado', 'anon', '', ped(203, [it('pulseira-paracord')], tel(203, { total_esperado: 61 })), 'Produto esgotado: Pulseira Paracord.');
+await muda(200, 'confirmado'); await muda(200, 'enviado'); await igual('pagar e enviar nao mexe', 'pulseira-paracord', 0);
+await muda(200, 'cancelado'); await igual('cancelar devolve', 'pulseira-paracord', 2);
+await muda(200, 'cancelado'); await igual('cancelar de novo nao devolve em dobro', 'pulseira-paracord', 2);
+await muda(200, 'novo'); await igual('reabrir baixa de novo', 'pulseira-paracord', 0);
+await muda(200, 'cancelado'); await db.exec("update public.estoques set quantidade=1 where produto_id='pulseira-paracord'");
+{ const r = await muda(200, 'novo'); if (!/insuficiente/.test(r)) falhas++; console.log(/insuficiente/.test(r) ? 'ok   ' : 'FALHA', 'reabrir sem estoque e recusado'); }
+await igual('recusa nao mexe', 'pulseira-paracord', 1);
+await db.exec("update public.estoques set quantidade=5 where produto_id='faca-xingu'");
+await muda(21, 'cancelado'); await igual('pedido anterior ao controle nao soma', 'faca-xingu', 5);
+await db.exec("update public.estoques set quantidade=0 where produto_id='bone-tatico' and variacao='Preto'");
+await t('cor esgotada', 'anon', '', ped(204, [it('bone-tatico', 1, 'Preto')], tel(204, { total_esperado: 71 })), 'Boné Tático (Preto)');
+await t('outra cor vende', 'anon', '', ped(204, [it('bone-tatico', 1, 'Caqui')], tel(204, { total_esperado: 71 })), '"total":71');
+await db.exec(sql); await igual('rodar o schema de novo mantem quantidades', 'faca-xingu', 5);
+await t('marca de baixa so para admin', 'authenticated', A, "update public.pedido_itens set baixado=false", 'permission denied');
+
 // segundo fator
 await db.exec(`insert into auth.mfa_factors values('${A}','unverified')`);
 await t('fator nao confirmado nao bloqueia', 'authenticated', A, 'select public.is_admin() v', 'true');

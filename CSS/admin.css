@@ -59,6 +59,12 @@ td small { display: block; color: var(--suave); }
 .status.cancelado { background: #e9e5df; color: #5b5248; }
 
 #lista-produtos input[type=number] { width: 120px; }
+#aba-produtos .nota + .nota { margin-top: 10px; }
+#lista-produtos .estoque label { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 10px; font-weight: 400; }
+#lista-produtos .estoque label + label { margin-top: 8px; }
+#lista-produtos .estoque span { min-width: 84px; }
+#lista-produtos .estoque small { display: inline; color: var(--erro); }
+#lista-produtos .estoque input { width: 140px; }
 #lista-produtos input[type=checkbox] { width: 22px; height: 22px; accent-color: var(--laranja); }
 
 .ficha { margin: 0; display: grid; gap: 10px; }
@@ -85,8 +91,21 @@ td small { display: block; color: var(--suave); }
   #lista .itens { grid-column: 1 / -1; max-width: none; }
   #lista .num { text-align: left; font-weight: 600; }
   #lista td:nth-child(3) { grid-column: 1 / -1; }
-  #lista-produtos td, #aba-produtos th { padding: 10px 8px; }
-  #lista-produtos input[type=number] { width: 88px; }
+  .abas { gap: 2px; justify-content: space-between; }
+  .abas button { padding: 9px 7px; white-space: nowrap; font-size: .95rem; }
+  /* Tabela de produtos vira lista, para o botão Salvar não ficar fora da tela */
+  #aba-produtos thead { display: none; }
+  #lista-produtos tr { display: grid; grid-template-columns: 1fr auto; gap: 10px 16px; padding: 14px 16px; border-bottom: 1px solid #eee4c8; }
+  #lista-produtos td { padding: 0; border: 0; }
+  #lista-produtos td:first-child, #lista-produtos .estoque { grid-column: 1 / -1; }
+  #lista-produtos td:nth-child(2) { grid-column: 1 / -1; }
+  #lista-produtos td:nth-child(2)::before { content: "Preço (R$)"; }
+  #lista-produtos .estoque::before { content: "Estoque"; }
+  #lista-produtos td:nth-child(4)::before { content: "Disponível "; }
+  #lista-produtos td::before { font-size: .9rem; color: var(--suave); }
+  #lista-produtos td:nth-child(2) input { display: block; width: 100%; }
+  #lista-produtos td:nth-child(4) input { vertical-align: middle; }
+  #lista-produtos button { padding: 8px 0; }
 }
 
 .form-pix { display: grid; gap: 14px; max-width: 460px; margin-bottom: 40px; justify-items: start; }

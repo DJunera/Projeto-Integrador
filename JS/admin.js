@@ -212,7 +212,7 @@
       <td>#${p.numero}</td><td>${dataHora(p.criado_em)}</td>
       <td><strong>${esc(p.cliente)}</strong><small>${esc(p.cidade)}, ${esc(p.uf)}</small></td>
       <td class="itens">${p.itens.map(i => `${i.quantidade}x ${esc(nomeItem(i))}`).join(', ')}</td>
-      <td class="num">${moeda(p.total)}</td><td>${selo(p.status)}${avisoPagamento(p) ? '<small class="erro">Conferir pagamento</small>' : ''}</td>
+      <td class="num">${moeda(p.total)}</td><td>${selo(p.status)}${avisoPagamento(p) ? '<small class="erro">Conferir pagamento</small>' : parado(p) ? '<small>Há mais de 2 dias</small>' : ''}</td>
       <td><button class="link" type="button" aria-label="Abrir pedido ${p.numero}">Abrir</button></td></tr>`).join('') ||
       `<tr class="sem-linhas"><td colspan="7" class="vazio">${pedidos.length ? 'Nenhum pedido com esses filtros.' : 'Nenhum pedido ainda. Assim que alguém comprar na loja, aparece aqui.'}</td></tr>`;
     $('#mais').hidden = lista.length <= limite;
@@ -222,6 +222,8 @@
   const modal = $('#detalhe');
   const cepBonito = c => c.replace(/^(\d{5})(\d{3})$/, '$1-$2');
   const endereco = p => `${p.rua}, ${p.numero_casa}${p.complemento ? ', ' + p.complemento : ''}\n${p.bairro}, ${p.cidade} - ${p.uf}\nCEP ${cepBonito(p.cep)}`;
+  // Pedido sem pagamento segura o estoque até ser pago ou cancelado.
+  const parado = p => p.status === 'novo' && Date.now() - new Date(p.criado_em) > 2 * 864e5;
   function avisoPagamento(p) {
     if (!p.pago_em) return '';
     if (p.mp_status !== 'approved') return 'Este Pix foi devolvido ou contestado. Confira no Mercado Pago antes de enviar.';
@@ -252,6 +254,7 @@
       <a class="botao claro" target="_blank" rel="noopener" href="https://wa.me/${encodeURIComponent(telefone)}?text=${texto}">Chamar no WhatsApp</a>
       <form>
         <label>Status<select name="status">${Object.entries(STATUS).map(([v, n]) => `<option value="${v}" ${v === p.status ? 'selected' : ''}>${n}</option>`).join('')}</select></label>
+        <p class="nota">Cancelar devolve os itens ao estoque. Pedido sem pagamento segura as unidades até você cancelar.</p>
         <label>Código de rastreio (o cliente vê)<input name="rastreio" value="${esc(p.rastreio)}" maxlength="40" pattern="[A-Za-z0-9\\-]*" title="Somente letras e números"></label>
         <label>Nota interna (o cliente não vê)<textarea name="nota" rows="3" maxlength="1000">${esc(p.nota_interna)}</textarea></label>
         <p class="erro" role="alert" hidden></p>
@@ -289,14 +292,21 @@
   });
 
   // ---------- produtos ----------
+  const campoEstoque = p => e => {
+    const q = e.quantidade, alerta = q === 0 ? 'Esgotado' : q !== null && q <= 3 ? 'Acabando' : '';
+    return `<label>${e.variacao ? `<span>${esc(e.variacao)}</span>` : ''}<input type="number" min="0" max="99999" step="1" value="${q ?? ''}" placeholder="Sem controle"
+      data-variacao="${esc(e.variacao)}" data-antes="${q ?? ''}" aria-label="Estoque de ${esc(p.nome + (e.variacao ? ' ' + e.variacao : ''))}">${alerta ? `<small class="erro">${alerta}</small>` : ''}</label>`;
+  };
   async function carregarProdutos() {
     try {
-      const lista = await window.api.listarProdutos();
+      const [lista, estoques] = await Promise.all([window.api.listarProdutos(), window.api.lerEstoque()]);
       $('#lista-produtos').innerHTML = window.PRODUTOS.map(p => {
         const r = lista.find(x => x.id === p.id);
-        if (!r) return `<tr><td>${esc(p.nome)}</td><td colspan="3">Não está no banco</td></tr>`;
+        if (!r) return `<tr><td>${esc(p.nome)}</td><td colspan="4">Não está no banco</td></tr>`;
         return `<tr data-id="${p.id}"><td><strong>${esc(p.nome)}</strong></td>
-          <td><input type="number" min="0.01" max="99999" step="0.01" value="${r.preco === null ? '' : Number(r.preco).toFixed(2)}" placeholder="Em breve" aria-label="Preço de ${esc(p.nome)}"></td>
+          <td><input type="number" name="preco" min="0.01" max="99999" step="0.01" value="${r.preco === null ? '' : Number(r.preco).toFixed(2)}" placeholder="Em breve" aria-label="Preço de ${esc(p.nome)}"></td>
+          <td class="estoque">${estoques.filter(e => e.produto_id === p.id)
+            .sort((a, b) => (p.variacoes || []).indexOf(a.variacao) - (p.variacoes || []).indexOf(b.variacao)).map(campoEstoque(p)).join('')}</td>
           <td><input type="checkbox" ${r.disponivel ? 'checked' : ''} aria-label="${esc(p.nome)} disponível"></td>
           <td><button class="link" type="button">Salvar</button></td></tr>`;
       }).join('');
@@ -306,16 +316,26 @@
   $('#lista-produtos').addEventListener('click', async e => {
     const botao = e.target.closest('button');
     if (!botao) return;
-    const tr = botao.closest('tr'), preco = tr.querySelector('[type=number]');
-    if (!preco.reportValidity()) return;
+    const tr = botao.closest('tr'), preco = tr.querySelector('[name=preco]');
+    if (![...tr.querySelectorAll('input')].every(c => c.reportValidity())) return;
+    const numero = v => v === '' ? null : Number(v);
     botao.disabled = true;
     try {
       await window.api.atualizarProduto(tr.dataset.id, {
-        preco: preco.value === '' ? null : Number(preco.value), disponivel: tr.querySelector('[type=checkbox]').checked
+        preco: numero(preco.value), disponivel: tr.querySelector('[type=checkbox]').checked
       });
+      for (const c of tr.querySelectorAll('[data-variacao]')) {
+        if (c.value === c.dataset.antes) continue;
+        await window.api.salvarEstoque(tr.dataset.id, c.dataset.variacao, numero(c.value), numero(c.dataset.antes));
+        c.dataset.antes = c.value;
+        c.parentElement.querySelector('small')?.remove(); // o aviso antigo pode não valer mais
+      }
       botao.textContent = 'Salvo';
       $('#erro-geral').hidden = true;
-    } catch (falha) { tratarErro(falha); } finally { botao.disabled = false; }
+    } catch (falha) {
+      tratarErro(falha);
+      if (!falha.sessaoExpirada) { await carregarProdutos(); $('#erro-geral').scrollIntoView({ block: 'center' }); }
+    } finally { botao.disabled = false; }
   });
 
   // ---------- ajustes: Pix e frete ----------

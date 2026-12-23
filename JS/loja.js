@@ -2,14 +2,23 @@
 (function () {
   const { esc, moeda, busca: normalizar } = window.fmt;
   const raiz = document.body.dataset.raiz || '';
-  const produtos = window.PRODUTOS.map(p => ({ ...p, disponivel: p.preco !== null }));
+  // estoque: { cor: unidades }. Cor ausente = sem controle de estoque.
+  const produtos = window.PRODUTOS.map(p => ({ ...p, aVenda: p.preco !== null, estoque: {} }));
   const precoTexto = p => p.preco === null ? 'Preço em breve' : moeda(p.preco);
   const indisponivel = p => p.preco === null ? 'Em breve' : 'Esgotado';
   const porId = id => produtos.find(p => p.id === id);
   const foto = nome => raiz + 'img/' + encodeURIComponent(nome);
   const link = p => raiz + 'Produtos/' + encodeURIComponent(p.pagina);
   const $ = s => document.querySelector(s);
-  const MAXIMO = 20;
+  const MAXIMO = 20, ULTIMAS = 3;
+  // Quantas unidades dá para comprar agora (0 = esgotado).
+  const limite = (p, variacao = '') => p.aVenda ? Math.min(MAXIMO, p.estoque[variacao] ?? MAXIMO) : 0;
+  const disponivel = p => (p.variacoes || ['']).some(v => limite(p, v) > 0);
+  const restam = n => n === 1 ? 'Última unidade' : `Restam ${n} unidades`;
+  function poucas(p) {
+    const n = (p.variacoes || ['']).reduce((s, v) => s + limite(p, v), 0);
+    return n > 0 && n <= ULTIMAS ? restam(n) : '';
+  }
 
   // ---------- componentes compartilhados ----------
   $('#cabecalho').innerHTML = `
@@ -53,7 +62,7 @@
 
   // ---------- vitrine ----------
   function cartao(p) {
-    const acao = !p.disponivel
+    const acao = !disponivel(p)
       ? '<button class="botao" type="button" disabled>' + indisponivel(p) + '</button>'
       : p.variacoes
         ? `<a class="botao" href="${link(p)}">Escolher cor</a>`
@@ -61,7 +70,7 @@
     return `<article class="cartao">
       <a href="${link(p)}">
         <div class="foto"><img src="${foto(p.imagens[0])}" loading="lazy" alt=""></div>
-        <div class="dados"><h3>${esc(p.nome)}</h3><p class="preco">${precoTexto(p)}</p></div>
+        <div class="dados"><h3>${esc(p.nome)}</h3><p class="preco">${precoTexto(p)}</p>${poucas(p) ? `<p class="ultimas">${poucas(p)}</p>` : ''}</div>
       </a>${acao}</article>`;
   }
 
@@ -110,14 +119,24 @@
           <p>${esc(p.descricao)}</p>
           <div class="compra">
             ${p.variacoes ? `<label>Cor
-              <select id="variacao">${p.variacoes.map((v, i) => `<option ${i === fotoAtual ? 'selected' : ''}>${esc(v)}</option>`).join('')}</select></label>` : ''}
-            <button class="botao" type="button" data-adicionar="${p.id}" ${p.disponivel ? '' : 'disabled'}>${p.disponivel ? 'Adicionar ao carrinho' : indisponivel(p)}</button>
+              <select id="variacao">${p.variacoes.map((v, i) => `<option value="${esc(v)}" ${i === fotoAtual ? 'selected' : ''}>${esc(v)}${p.aVenda && !limite(p, v) ? ' (esgotado)' : ''}</option>`).join('')}</select></label>` : ''}
+            <p class="ultimas" id="restam" role="status" hidden></p>
+            <button class="botao" type="button" id="comprar" data-adicionar="${p.id}"></button>
             <a class="botao claro" target="_blank" rel="noopener" href="${whatsapp(`Olá! Tenho uma dúvida sobre: ${p.nome}.`)}">Tirar dúvida no WhatsApp</a>
           </div>
           ${p.restrito ? '<p class="nota idade">Venda somente para maiores de 18 anos.</p>' : ''}
         </div>
       </div>
       <section class="relacionados"><h2>Veja também</h2><div class="grade">${outros.map(cartao).join('')}</div></section>`;
+    desenharCompra(p);
+  }
+  // Botão e aviso de estoque da cor escolhida.
+  function desenharCompra(p) {
+    const n = limite(p, $('#variacao')?.value), botao = $('#comprar'), aviso = $('#restam');
+    botao.disabled = !n;
+    botao.textContent = n ? 'Adicionar ao carrinho' : indisponivel(p);
+    aviso.hidden = !(n > 0 && n <= ULTIMAS);
+    aviso.textContent = aviso.hidden ? '' : restam(n);
   }
   function trocarFoto(i) {
     const p = porId(document.body.dataset.produto);
@@ -125,6 +144,7 @@
     $('#foto').src = foto(p.imagens[i]);
     document.querySelectorAll('[data-foto]').forEach(b => b.setAttribute('aria-pressed', String(Number(b.dataset.foto) === i)));
     if (p.variacoes) $('#variacao').selectedIndex = i;
+    desenharCompra(p);
   }
   document.addEventListener('change', e => { if (e.target.id === 'variacao') trocarFoto(e.target.selectedIndex); });
 
@@ -162,9 +182,12 @@
 
   function adicionar(id, variacao) {
     const p = porId(id);
-    if (!p.disponivel) return;
+    const n = limite(p, variacao);
+    if (!n) return;
     const existente = itens.find(i => i.id === id && i.variacao === variacao);
-    if (existente && existente.qtd >= MAXIMO) return avisar(`O limite é de ${MAXIMO} unidades por produto.`);
+    if (existente && existente.qtd >= n) {
+      return avisar(n === MAXIMO ? `O limite é de ${MAXIMO} unidades por produto.` : 'Você já colocou no carrinho todas as unidades disponíveis.');
+    }
     if (existente) existente.qtd++;
     else itens.push({ id, variacao, qtd: 1 });
     atualizar();
@@ -179,22 +202,22 @@
       html = `${topoCarrinho('Carrinho')}<p>Seu carrinho está vazio.</p>
         <a class="botao" href="${raiz}index.html#produtos" data-fechar>Ver produtos</a>`;
     } else if (etapa === 'itens') {
-      const esgotado = itens.some(i => !porId(i.id).disponivel);
+      const falta = itens.some(i => i.qtd > limite(porId(i.id), i.variacao));
       html = `${topoCarrinho('Carrinho')}
-        <ul>${itens.map((i, n) => {
-          const p = porId(i.id);
+        <ul>${itens.map((i, pos) => {
+          const p = porId(i.id), n = limite(p, i.variacao);
           const imagem = p.imagens[Math.max(0, p.variacoes ? p.variacoes.indexOf(i.variacao) : 0)];
           return `<li><img src="${foto(imagem)}" alt="">
-            <div><strong>${esc(nomeItem(i))}</strong>${p.disponivel ? '' : '<span class="erro">Esgotado</span><br>'}
+            <div><strong>${esc(nomeItem(i))}</strong>${i.qtd <= n ? '' : `<span class="erro">${n ? restam(n) : 'Esgotado'}</span><br>`}
               <span class="qtd" role="group" aria-label="Quantidade de ${esc(nomeItem(i))}">
-                <button type="button" data-menos="${n}" aria-label="Diminuir">−</button><span>${i.qtd}</span>
-                <button type="button" data-mais="${n}" aria-label="Aumentar" ${i.qtd >= MAXIMO ? 'disabled' : ''}>+</button></span></div>
-            <div><strong>${moeda(p.preco * i.qtd)}</strong><button class="link" type="button" data-remover="${n}" aria-label="Remover ${esc(nomeItem(i))}">Remover</button></div></li>`;
+                <button type="button" data-menos="${pos}" aria-label="Diminuir">−</button><span>${i.qtd}</span>
+                <button type="button" data-mais="${pos}" aria-label="Aumentar" ${i.qtd >= n ? 'disabled' : ''}>+</button></span></div>
+            <div><strong>${moeda(p.preco * i.qtd)}</strong><button class="link" type="button" data-remover="${pos}" aria-label="Remover ${esc(nomeItem(i))}">Remover</button></div></li>`;
         }).join('')}</ul>
         <p class="total"><span>Produtos</span><span>${moeda(somar())}</span></p>
         <p class="nota">O frete é calculado na próxima etapa, pelo seu CEP.</p>
-        ${esgotado ? '<p class="erro">Remova os produtos esgotados para continuar.</p>' : ''}
-        <button class="botao" type="button" data-continuar ${esgotado ? 'disabled' : ''}>Continuar</button>`;
+        ${falta ? '<p class="erro">Diminua ou remova os produtos sem estoque para continuar.</p>' : ''}
+        <button class="botao" type="button" data-continuar ${falta ? 'disabled' : ''}>Continuar</button>`;
     } else {
       const restrito = itens.some(i => porId(i.id).restrito);
       html = `${topoCarrinho('Seus dados')}
@@ -332,6 +355,7 @@
       a.textContent = 'Pedir ajuda no WhatsApp';
       erro.append(a);
       botao.disabled = false; botao.textContent = 'Fazer pedido';
+      if (/estoque|esgotado/i.test(falha.message)) sincronizar(); // o carrinho passa a mostrar o que faltou
     }
   });
 
@@ -341,12 +365,20 @@
   $('#contador').textContent = contar();
   window.api.listarFretes().then(lista => { fretes = lista; })
     .catch(e => console.warn('Usando fretes do catálogo local:', e.message));
-  window.api.listarProdutos().then(lista => {
-    for (const r of lista) {
-      const p = porId(r.id);
-      if (p) { p.preco = r.preco === null ? null : Number(r.preco); p.disponivel = r.disponivel && p.preco !== null; }
-    }
+  async function sincronizar() {
+    const [precos, estoque] = await Promise.allSettled([window.api.listarProdutos(), window.api.consultarEstoque()]);
+    if (precos.status === 'fulfilled') {
+      for (const r of precos.value) {
+        const p = porId(r.id);
+        if (p) { p.preco = r.preco === null ? null : Number(r.preco); p.aVenda = r.disponivel && p.preco !== null; }
+      }
+    } else console.warn('Usando preços do catálogo local:', precos.reason.message);
+    if (estoque.status === 'fulfilled') {
+      for (const p of produtos) p.estoque = {};
+      for (const e of estoque.value) { const p = porId(e.produto_id); if (p) p.estoque[e.variacao] = e.quantidade; }
+    } else console.warn('Estoque não carregado; o banco confere na hora do pedido:', estoque.reason.message);
     desenharVitrine();
     desenharProduto();
-  }).catch(e => console.warn('Usando preços do catálogo local:', e.message));
+  }
+  sincronizar();
 })();

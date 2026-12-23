@@ -299,6 +299,14 @@ O endereço de aviso vai junto com cada cobrança; não é preciso configurar we
 
 Produtos com preço vazio aparecem como **Em breve** e não podem ser comprados. Preencha o preço na aba **Produtos** da dashboard para começar a vender.
 
+## Estoque
+
+Na aba **Produtos** da dashboard, escreva quantas unidades estão livres para vender (o boné tem uma quantidade por cor).
+
+- Vazio: sem controle, vende sem limite. 0: aparece como **Esgotado**. De 1 a 3: a loja avisa que restam poucas.
+- O pedido desconta o estoque na hora em que é feito, antes do Pix. Cancelar devolve; reabrir um pedido cancelado desconta de novo.
+- Pedido não pago segura as unidades. Cancele os que estiverem marcados com "Há mais de 2 dias", depois de conferir se o Pix não entrou.
+
 ## Segurança
 
 - **Verificação em duas etapas:** ative na aba **Segurança** da dashboard. Depois disso, o banco recusa quem entrar só com a senha. Se perder o celular, remova o fator em **Authentication > Users**, no Supabase.

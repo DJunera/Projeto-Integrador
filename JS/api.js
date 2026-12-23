@@ -143,9 +143,22 @@
   }
   const listarFatores = async () => (await chamar('/auth/v1/user', { autenticado: true })).factors || [];
 
+  const ESTOQUE_MUDOU = 'O estoque mudou enquanto você editava (alguém comprou ou cancelou). Confira a quantidade atual e salve de novo.';
+
   const remoto = {
     async listarProdutos() {
       return chamar('/rest/v1/produtos?select=id,preco,disponivel');
+    },
+    // Loja: só produtos com controle de estoque, no máximo 20 de cada.
+    async consultarEstoque() { return chamar('/rest/v1/rpc/consultar_estoque', { metodo: 'POST', corpo: {} }); },
+    // Dashboard: quantidade real. null = sem controle.
+    async lerEstoque() { return chamar('/rest/v1/estoques?select=produto_id,variacao,quantidade', { autenticado: true }); },
+    // Só grava se ninguém comprou desde que a tela foi aberta; senão a venda seria apagada da conta.
+    async salvarEstoque(id, variacao, quantidade, anterior) {
+      const linhas = await chamar(`/rest/v1/estoques?produto_id=eq.${encodeURIComponent(id)}&variacao=eq.${encodeURIComponent(variacao)}&quantidade=${anterior === null ? 'is.null' : 'eq.' + anterior}`, {
+        metodo: 'PATCH', corpo: { quantidade }, autenticado: true, prefer: 'return=representation'
+      });
+      if (!linhas.length) throw new Error(ESTOQUE_MUDOU);
     },
     async listarFretes() { return chamar('/rest/v1/fretes?select=*'); },
     async criarPedido({ itens, ...pedido }) {
@@ -229,7 +242,29 @@
   };
 
   // ---------- demonstração (localStorage) ----------
-  const PEDIDOS = 'cds-demo-pedidos', AJUSTES = 'cds-demo-produtos', FRETES = 'cds-demo-fretes', PIX = 'cds-demo-pix';
+  const PEDIDOS = 'cds-demo-pedidos', AJUSTES = 'cds-demo-produtos', FRETES = 'cds-demo-fretes', PIX = 'cds-demo-pix', ESTOQUE = 'cds-demo-estoque';
+  // Mesmas regras de baixar_estoque e devolver_estoque em supabase/schema.sql.
+  const chaveEstoque = i => i.produto_id + '|' + (i.variacao || '');
+  function baixarDemo(itens) {
+    const estoque = ler(ESTOQUE, {});
+    for (const i of itens) {
+      const k = chaveEstoque(i), nome = i.nome + (i.variacao ? ` (${i.variacao})` : '');
+      if (i.baixado || (estoque[k] ?? null) === null) continue;
+      if (estoque[k] === 0) throw new Error(`Produto esgotado: ${nome}.`);
+      if (estoque[k] < i.quantidade) throw new Error(`Estoque insuficiente de ${nome}. Unidades disponíveis: ${estoque[k]}.`);
+      estoque[k] -= i.quantidade; i.baixado = true;
+    }
+    gravar(ESTOQUE, estoque);
+  }
+  function devolverDemo(itens) {
+    const estoque = ler(ESTOQUE, {});
+    for (const i of itens) {
+      const k = chaveEstoque(i);
+      if (i.baixado && (estoque[k] ?? null) !== null) estoque[k] += i.quantidade;
+      i.baixado = false;
+    }
+    gravar(ESTOQUE, estoque);
+  }
 
   const demo = {
     async listarProdutos() {
@@ -260,6 +295,7 @@
       if (centavos(total_esperado) !== centavos(pedido.total)) {
         throw new Error('Os preços foram atualizados. Recarregue a página e confira o novo total.');
       }
+      baixarDemo(itens);
       gravar(PEDIDOS, [pedido, ...pedidos]);
       return { numero: pedido.numero, total: pedido.total };
     },
@@ -268,6 +304,17 @@
       if (!p) return null;
       const pix = ler(PIX, {});
       return { ...p, pix: p.status === 'novo' && pix.pix_chave ? { chave: pix.pix_chave, nome: pix.pix_nome, cidade: pix.pix_cidade } : null };
+    },
+    async consultarEstoque() { return (await demo.lerEstoque()).filter(e => e.quantidade !== null).map(e => ({ ...e, quantidade: Math.min(20, e.quantidade) })); },
+    async lerEstoque() {
+      const estoque = ler(ESTOQUE, {});
+      return window.PRODUTOS.flatMap(p => (p.variacoes || ['']).map(variacao =>
+        ({ produto_id: p.id, variacao, quantidade: estoque[chaveEstoque({ produto_id: p.id, variacao })] ?? null })));
+    },
+    async salvarEstoque(id, variacao, quantidade, anterior) {
+      const estoque = ler(ESTOQUE, {}), k = chaveEstoque({ produto_id: id, variacao });
+      if ((estoque[k] ?? null) !== anterior) throw new Error(ESTOQUE_MUDOU);
+      gravar(ESTOQUE, { ...estoque, [k]: quantidade });
     },
     async cobrarPix() { return { modo: 'manual' }; },
     async estadoPix() { return 'desligado'; },
@@ -281,7 +328,13 @@
     async segundoFatorAtivo() { return false; },
     async listarPedidos() { return ler(PEDIDOS, []).sort((a, b) => b.numero - a.numero); },
     async atualizarPedido(id, mudancas) {
-      gravar(PEDIDOS, ler(PEDIDOS, []).map(p => p.id === id ? { ...p, ...mudancas } : p));
+      const pedidos = ler(PEDIDOS, []), p = pedidos.find(x => x.id === id);
+      if (!p) throw new Error('Pedido não encontrado.');
+      const antes = p.status, depois = mudancas.status ?? antes;
+      if (antes !== 'cancelado' && depois === 'cancelado') devolverDemo(p.itens);
+      if (antes === 'cancelado' && depois !== 'cancelado') baixarDemo(p.itens);
+      Object.assign(p, mudancas);
+      gravar(PEDIDOS, pedidos);
     },
     async atualizarProduto(id, mudancas) {
       const ajustes = ler(AJUSTES, {});

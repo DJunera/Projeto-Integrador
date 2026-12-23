@@ -23,6 +23,11 @@ const tok = (n, exp = 3600) => [200, { access_token: 'T' + n, refresh_token: 'R'
   regra = u => { if (u.includes('refresh_token')) { n++; return tok(2); } const off = +u.match(/offset=(\d+)/)[1]; return [200, Array(off < 1000 ? 500 : 3).fill({ numero: 1 })]; };
   const l = await api.listarPedidos(); ver('renova e pagina 1003', l.length === 1003 && n === 1 && log.at(-1).includes('Bearer T2'));
   regra = () => [200, []]; ver('sem permissao avisa', /permissão/.test(await api.atualizarPedido('i', {}).catch(e => e.message)));
+  // estoque
+  regra = () => [200, [{}]]; await api.salvarEstoque('bone-tatico', 'Preto', 4, null);
+  ver('estoque sem controle vira 4', log.at(-1).includes('variacao=eq.Preto&quantidade=is.null'));
+  regra = () => [200, []];
+  ver('estoque que mudou nao e sobrescrito', /estoque mudou/.test(await api.salvarEstoque('faca-xingu', '', 4, 5).catch(e => e.message)) && log.at(-1).includes('variacao=eq.&quantidade=eq.5'));
   regra = () => [401, { message: 'JWT expired' }];
   ver('401 encerra', (await api.listarPedidos().catch(e => e)).sessaoExpirada && !api.logado());
   // segundo fator

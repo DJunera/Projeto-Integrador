@@ -4,7 +4,7 @@
 -- Regras de acesso:
 --   visitante  -> lê produtos e fretes, cria pedido (criar_pedido) e acompanha o próprio
 --                 pedido (consultar_pedido) usando o código secreto do link
---   admin      -> lê pedidos, muda status/rastreio/nota, preços, fretes e a chave Pix
+--   admin      -> lê pedidos, muda status/rastreio/nota, preços, estoque, fretes e a chave Pix
 --   conta comum-> igual a visitante
 
 create table if not exists public.administradores (
@@ -150,6 +150,94 @@ as $$
   from (select case when p_cep ~ '^[0-9]{8}$' then left(p_cep, 5)::integer end as n) x;
 $$;
 
+-- Estoque por produto e cor (variacao vazia = produto sem cores). quantidade vazia = sem controle, vende sempre.
+-- O pedido reserva as unidades na hora em que é feito; cancelar o pedido devolve.
+create table if not exists public.estoques (
+  produto_id  text not null references public.produtos (id) on delete cascade,
+  variacao    text not null default '',
+  quantidade  integer check (quantidade between 0 and 99999),
+  primary key (produto_id, variacao)
+);
+-- Marca o que saiu do estoque, para devolver só o que foi mesmo retirado.
+alter table public.pedido_itens add column if not exists baixado boolean not null default false;
+
+create or replace function private.baixar_estoque(p_pedido uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+declare
+  v_falta record;
+begin
+  -- Trava sempre na mesma ordem: dois clientes não levam a última unidade nem travam um ao outro.
+  perform 1 from public.estoques e
+    where exists (select 1 from public.pedido_itens i
+                  where i.pedido_id = p_pedido and i.produto_id = e.produto_id and i.variacao = e.variacao)
+    order by e.produto_id, e.variacao for update;
+
+  select i.nome, i.variacao, e.quantidade into v_falta
+    from (select produto_id, variacao, min(nome) as nome, sum(quantidade) as pedida from public.pedido_itens
+          where pedido_id = p_pedido and not baixado group by produto_id, variacao) i
+    join public.estoques e on e.produto_id = i.produto_id and e.variacao = i.variacao
+    where e.quantidade < i.pedida order by i.nome limit 1;
+  if found then
+    v_falta.nome := v_falta.nome || case when v_falta.variacao <> '' then ' (' || v_falta.variacao || ')' else '' end;
+    if v_falta.quantidade = 0 then
+      raise exception 'Produto esgotado: %.', v_falta.nome;
+    end if;
+    raise exception 'Estoque insuficiente de %. Unidades disponíveis: %.', v_falta.nome, v_falta.quantidade;
+  end if;
+
+  update public.estoques e set quantidade = e.quantidade - i.pedida
+    from (select produto_id, variacao, sum(quantidade) as pedida from public.pedido_itens
+          where pedido_id = p_pedido and not baixado group by produto_id, variacao) i
+    where e.produto_id = i.produto_id and e.variacao = i.variacao and e.quantidade is not null;
+  update public.pedido_itens i set baixado = true from public.estoques e
+    where i.pedido_id = p_pedido and not i.baixado
+      and e.produto_id = i.produto_id and e.variacao = i.variacao and e.quantidade is not null;
+end;
+$$;
+
+create or replace function private.devolver_estoque(p_pedido uuid) returns void
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  perform 1 from public.estoques e
+    where exists (select 1 from public.pedido_itens i
+                  where i.pedido_id = p_pedido and i.produto_id = e.produto_id and i.variacao = e.variacao)
+    order by e.produto_id, e.variacao for update;
+  update public.estoques e set quantidade = least(e.quantidade + i.devolvida, 99999)
+    from (select produto_id, variacao, sum(quantidade) as devolvida from public.pedido_itens
+          where pedido_id = p_pedido and baixado group by produto_id, variacao) i
+    where e.produto_id = i.produto_id and e.variacao = i.variacao and e.quantidade is not null;
+  update public.pedido_itens set baixado = false where pedido_id = p_pedido and baixado;
+end;
+$$;
+
+create or replace function private.ao_mudar_status() returns trigger
+language plpgsql security definer set search_path = ''
+as $$
+begin
+  if new.status = 'cancelado' then
+    perform private.devolver_estoque(new.id);
+  elsif old.status = 'cancelado' then
+    perform private.baixar_estoque(new.id); -- reabrir exige que ainda haja estoque
+  end if;
+  return null;
+end;
+$$;
+revoke all on function private.baixar_estoque(uuid), private.devolver_estoque(uuid), private.ao_mudar_status()
+  from public, anon, authenticated;
+
+drop trigger if exists estoque_do_pedido on public.pedidos;
+create trigger estoque_do_pedido after update of status on public.pedidos
+  for each row when (old.status is distinct from new.status) execute function private.ao_mudar_status();
+
+-- O que a loja mostra. Só produtos com controle, e no máximo 20 (o limite por pedido): o total real fica no painel.
+create or replace function public.consultar_estoque() returns table (produto_id text, variacao text, quantidade integer)
+language sql stable security definer set search_path = ''
+as $$
+  select e.produto_id, e.variacao, least(e.quantidade, 20) from public.estoques e where e.quantidade is not null;
+$$;
+
 -- Única porta de entrada para pedidos. Preço e frete vêm sempre do banco, nunca do navegador.
 create or replace function public.criar_pedido(p_pedido jsonb, p_itens jsonb) returns jsonb
 language plpgsql security definer set search_path = ''
@@ -237,6 +325,8 @@ begin
     v_restrito := v_restrito or v_prod.restrito;
   end loop;
 
+  perform private.baixar_estoque(v_id);
+
   -- Mesma regra de JS/api.js: pacote grande com item volumoso ou mais de 4 unidades.
   v_valor := case when v_grande or v_unid > 4 then v_frete.preco_grande else v_frete.preco_pequeno end;
   if v_valor is null then
@@ -284,12 +374,14 @@ alter table public.pedidos         enable row level security;
 alter table public.fretes          enable row level security;
 alter table public.configuracoes   enable row level security;
 alter table public.pedido_itens    enable row level security;
+alter table public.estoques        enable row level security;
 
 revoke all on public.administradores, public.produtos, public.pedidos, public.pedido_itens,
-  public.fretes, public.configuracoes
+  public.fretes, public.configuracoes, public.estoques
   from anon, authenticated;
 grant select on public.produtos, public.fretes to anon, authenticated;
 grant update (preco, disponivel) on public.produtos to authenticated;
+grant select, update (quantidade) on public.estoques to authenticated;
 grant update (preco_pequeno, preco_grande, prazo) on public.fretes to authenticated;
 grant select on public.pedidos, public.pedido_itens, public.configuracoes to authenticated;
 grant update (status, nota_interna, rastreio) on public.pedidos to authenticated;
@@ -302,6 +394,15 @@ grant execute on function public.criar_pedido(jsonb, jsonb) to anon, authenticat
 revoke all on function public.consultar_pedido(uuid) from public;
 grant execute on function public.consultar_pedido(uuid) to anon, authenticated;
 
+revoke all on function public.consultar_estoque() from public;
+grant execute on function public.consultar_estoque() to anon, authenticated;
+
+drop policy if exists "admin le estoques" on public.estoques;
+create policy "admin le estoques" on public.estoques
+  for select to authenticated using ((select public.is_admin()));
+drop policy if exists "admin edita estoques" on public.estoques;
+create policy "admin edita estoques" on public.estoques
+  for update to authenticated using ((select public.is_admin())) with check ((select public.is_admin()));
 drop policy if exists "todos leem fretes" on public.fretes;
 create policy "todos leem fretes" on public.fretes
   for select to anon, authenticated using (true);
@@ -357,6 +458,12 @@ insert into public.produtos (id, nome, preco, restrito, volumoso, variacoes) val
   ('cobertor-termico', 'Cobertor Térmico', null, false, false, '{}'),
   ('boinha-pesca', 'Boinha de Pesca nº 3', null, false, false, '{}')
 on conflict (id) do nothing;
+
+-- Uma linha de estoque por produto e cor, começando sem controle (não muda quantidades já preenchidas).
+insert into public.estoques (produto_id, variacao)
+  select p.id, v.variacao from public.produtos p
+  cross join lateral unnest(case when cardinality(p.variacoes) = 0 then array[''] else p.variacoes end) as v(variacao)
+on conflict do nothing;
 
 -- Fretes iniciais: simulador dos Correios em 21/12/2026, à vista, saindo de Brasília.
 -- Pequeno = 1 kg, 20x15x10 cm. Grande = 2 kg, 45x30x20 cm. Uma capital de referência por região.
